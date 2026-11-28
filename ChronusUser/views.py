@@ -3026,20 +3026,20 @@ class CreateZiinaPayment(APIView):
                 "message": f"Order {order.id}",
                 "test": True,
                 # CHANGED: where Ziina sends the customer after the payment
-                "success_url": (
-                    f"https://chronosgallery.com/payment-success"
-                    f"?gateway=ziina&order_id={order.id}"
-                ),
+                # "success_url": (
+                #     f"https://chronosgallery.com/payment-success"
+                #     f"?gateway=ziina&order_id={order.id}"
+                # ),
 
-                "cancel_url": (
-                    f"https://chronosgallery.com/payment-cancel"
-                    f"?gateway=ziina&order_id={order.id}"
-                ),
+                # "cancel_url": (
+                #     f"https://chronosgallery.com/payment-cancel"
+                #     f"?gateway=ziina&order_id={order.id}"
+                # ),
 
-                "failure_url": (
-                    f"https://chronosgallery.com/payment-failure"
-                    f"?gateway=ziina&order_id={order.id}"
-                ),
+                # "failure_url": (
+                #     f"https://chronosgallery.com/payment-failure"
+                #     f"?gateway=ziina&order_id={order.id}"
+                # ),
 
                 "metadata": {
 
