@@ -1082,11 +1082,23 @@ def add_products(request):
                         else None
                     )
                 )
+                # Save gallery images for size-only products
+                for img in request.FILES.getlist("images"):
+                    ProductImage.objects.create(
+                        product=product,
+                        image=img
+                    )
 
             return JsonResponse({
                 "message": "Size-priced product created successfully.",
                 "product_id": product.id,
                 "has_size_pricing": True,
+                "image": product.image.url if product.image else None,
+                "images": [
+                    img.image.url
+                    for img in product.product_images.all()
+                    if img.image
+                ],
                 "sizes": [
                     {
                         "id": size.id,
