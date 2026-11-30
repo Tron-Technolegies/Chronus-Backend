@@ -433,7 +433,8 @@ def add_to_cart(request):
             id=size_id,
             product=product
         )
-        price = size.price
+        # price = size.price
+        price += size.price
 
     if frame_id:
         frame = get_object_or_404(
