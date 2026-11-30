@@ -1096,7 +1096,7 @@ def add_products(request):
                 "image": product.image.url if product.image else None,
                 "images": [
                     img.image.url
-                    for img in product.product_images.all()
+                    for img in product.gallery.all()
                     if img.image
                 ],
                 "sizes": [
