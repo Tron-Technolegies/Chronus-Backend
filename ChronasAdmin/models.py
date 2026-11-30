@@ -158,7 +158,8 @@ class ProductSize(models.Model):
 
     color = models.ForeignKey(
         ProductColor,
-        on_delete=models.PROTECT,
+        # on_delete=models.PROTECT,
+        on_delete=models.CASCADE,
         null=True,
         blank=True,
         related_name="sizes"
