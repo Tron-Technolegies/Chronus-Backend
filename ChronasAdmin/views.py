@@ -4478,7 +4478,8 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.http import JsonResponse
-
+import logging
+logger = logging.getLogger(__name__)
 from .services.dhl import DHLService
 from .utils import send_shipment_email
 
@@ -4523,21 +4524,20 @@ def create_shipment(request, order_id):
 
         response = dhl.create_shipment(order)
 
-        tracking_number = (
-            response.get("shipmentTrackingNumber")
-            or response.get("trackingNumber")
-            or ""
-        )
-
-        shipment_id = (
-            response.get("shipmentId")
-            or tracking_number
-        )
-
-        # tracking_link = response.get(
-        #     "trackingUrl",
-        #     ""
+        # tracking_number = (
+        #     response.get("shipmentTrackingNumber")
+        #     or response.get("trackingNumber")
+        #     or ""
         # )
+
+        # shipment_id = (
+        #     response.get("shipmentId")
+        #     or tracking_number
+        # )
+        tracking_number = response["shipmentTrackingNumber"]
+
+        shipment_id = tracking_number
+        
         tracking_link = (
             "https://www.dhl.com/global-en/home/tracking/"
             f"tracking-express.html?submit=1&tracking-id={tracking_number}"
@@ -4557,7 +4557,14 @@ def create_shipment(request, order_id):
             message=f"Order #{order.id} shipped via DHL"
         )
 
-        send_shipment_email(order)
+        # send_shipment_email(order)
+        try:
+            send_shipment_email(order)
+        except Exception:
+            logger.exception(
+                "Shipment created, but email failed for order #%s",
+                order.id
+            )
 
         return JsonResponse({
 

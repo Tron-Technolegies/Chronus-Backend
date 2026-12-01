@@ -380,9 +380,25 @@ class DHLService:
                 timeout=60
             )
 
+            # response.raise_for_status()
+            # return response.json()
+            
             response.raise_for_status()
 
-            return response.json()
+            data = response.json()
+
+            tracking_number = data.get("shipmentTrackingNumber")
+
+            if not tracking_number:
+                logger.error(
+                    "DHL response missing shipmentTrackingNumber: %s",
+                    data
+                )
+                raise ValueError(
+                    "DHL did not return a shipment tracking number."
+                )
+
+            return data
 
         except requests.exceptions.HTTPError as e:
 
