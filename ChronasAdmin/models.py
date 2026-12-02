@@ -106,6 +106,10 @@ class Product(models.Model):
     height = models.DecimalField(max_digits=8,decimal_places=2,default=10.00,help_text="Height in centimeters")
     product_type = models.CharField(max_length=20,choices=PRODUCT_TYPE_CHOICES,default="variant")
 
+    
+    hs_code = models.CharField(max_length=20,blank=True,null=True,help_text="HS / commodity code for customs")
+    country_of_manufacture = models.CharField(max_length=2,blank=True,null=True,help_text="Two-letter ISO country code")
+
     def __str__(self):
         return self.name
 

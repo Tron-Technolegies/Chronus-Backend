@@ -217,6 +217,7 @@ class DHLService:
 
         return weight, dimensions
 
+    
     # --------------------------------------------------
     # BUILD SHIPMENT PAYLOAD
     # --------------------------------------------------
@@ -224,6 +225,69 @@ class DHLService:
     def build_payload(self, order):
 
         weight, dimensions = self.validate_shipment_data(order)
+
+        shipper_country = (
+            settings.DHL_SHIPPER_COUNTRY.strip().upper()
+        )
+
+        receiver_country = order.country.strip().upper()
+
+        is_customs_declarable = (
+            shipper_country != receiver_country
+        )
+
+        content = {
+            "packages": [
+                {
+                    "weight": float(weight),
+                    "dimensions": {
+                        "length": float(dimensions["length"]),
+                        "width": float(dimensions["width"]),
+                        "height": float(dimensions["height"])
+                    }
+                }
+            ],
+            "description": f"Order #{order.id}",
+            "unitOfMeasurement": "metric",
+            "isCustomsDeclarable": is_customs_declarable,
+        }
+
+        # Add customs declaration for international shipments
+        if is_customs_declarable:
+
+            line_items, declared_value = (
+                self.build_customs_line_items(order)
+            )
+
+            currency = (order.currency or "").strip().upper()
+
+            if len(currency) != 3 or not currency.isalpha():
+                raise ValueError(
+                    "A valid three-letter order currency is required "
+                    "for customs declaration."
+                )
+
+            content["declaredValue"] = float(declared_value)
+            content["declaredValueCurrency"] = currency
+
+            content["exportDeclaration"] = {
+                "lineItems": line_items,
+                "exportReasonType": "permanent"
+            }
+
+        address_line_1 = (order.address_line_1 or "").strip()
+        address_line_2 = (order.address_line_2 or "").strip()
+
+        # This DHL account previously rejected an empty addressLine2.
+        # Use the supplied second line when available; otherwise repeat
+        # addressLine1 as a non-empty fallback.
+        receiver_postal_address = {
+            "addressLine1": address_line_1,
+            "addressLine2": address_line_2 or address_line_1,
+            "cityName": order.city,
+            "postalCode": order.postal_code,
+            "countryCode": receiver_country,
+        }
 
         payload = {
 
@@ -236,7 +300,9 @@ class DHLService:
                 "isRequested": False
             },
 
-            "productCode": "D",
+            # Confirm this code is enabled for your DHL account and route.
+            # It can be overridden in Django settings with DHL_PRODUCT_CODE.
+            "productCode": getattr(settings, "DHL_PRODUCT_CODE", "D"),
 
             "accounts": [
                 {
@@ -261,7 +327,7 @@ class DHLService:
                             settings.DHL_SHIPPER_POSTAL_CODE,
 
                         "countryCode":
-                            settings.DHL_SHIPPER_COUNTRY.strip().upper()
+                            shipper_country
 
                     },
 
@@ -279,39 +345,10 @@ class DHLService:
                     }
 
                 },
+
                 "receiverDetails": {
-                "postalAddress": {
-                    "addressLine1": order.address_line_1,
-                    "addressLine2": (
-                        order.address_line_2.strip()
-                        if order.address_line_2 and order.address_line_2.strip()
-                        else order.address_line_1.strip()
-                    ),
-                    "cityName": order.city,
-                    "postalCode": order.postal_code,
-                    "countryCode": order.country.upper()
-                },
 
-                # "receiverDetails": {
-
-                #     "postalAddress": {
-
-                #         "addressLine1":
-                #             order.address_line_1,
-
-                #         "addressLine2":
-                #             order.address_line_2,
-
-                #         "cityName":
-                #             order.city,
-
-                #         "postalCode":
-                #             order.postal_code,
-
-                #         "countryCode":
-                #             order.country.strip().upper()
-
-                #     },
+                    "postalAddress": receiver_postal_address,
 
                     "contactInformation": {
 
@@ -333,33 +370,109 @@ class DHLService:
 
             },
 
-            "content": {
-
-                "packages": [
-                    {
-                        "weight": float(weight),
-
-                        "dimensions": {
-                            "length": float(dimensions["length"]),
-                            "width": float(dimensions["width"]),
-                            "height": float(dimensions["height"])
-                        }
-                    }
-                ],
-
-                "description":
-                    f"Order #{order.id}",
-
-                "unitOfMeasurement":
-                    "metric",
-
-                "isCustomsDeclarable": False
-
-            }
+            "content": content
 
         }
 
         return payload
+
+    
+    # --------------------------------------------------
+    # BUILD CUSTOMS LINE ITEMS
+    # --------------------------------------------------
+
+    def build_customs_line_items(self, order):
+
+        line_items = []
+        declared_value = Decimal("0.00")
+
+        items = order.items.select_related("product").all()
+
+        if not items.exists():
+            raise ValueError("Order has no items.")
+
+        for index, item in enumerate(items, start=1):
+
+            product = item.product
+
+            if not product:
+                raise ValueError(
+                    f"Product is missing for order item {item.id}."
+                )
+
+            hs_code = (product.hs_code or "").strip()
+            manufacturing_country = (
+                product.country_of_manufacture or ""
+            ).strip().upper()
+
+            if not hs_code:
+                raise ValueError(
+                    f"HS code is missing for product: {product.name}"
+                )
+
+            if (
+                len(manufacturing_country) != 2
+                or not manufacturing_country.isalpha()
+            ):
+                raise ValueError(
+                    "A valid two-letter country of manufacture "
+                    f"is required for product: {product.name}"
+                )
+
+            quantity = int(item.quantity)
+
+            if quantity <= 0:
+                raise ValueError(
+                    f"Invalid quantity for product: {product.name}"
+                )
+
+            unit_price = Decimal(str(item.price))
+
+            if not unit_price.is_finite() or unit_price <= 0:
+                raise ValueError(
+                    f"Invalid order-item price for product: {product.name}"
+                )
+
+            unit_weight = Decimal(str(product.weight or 0))
+
+            if not unit_weight.is_finite() or unit_weight <= 0:
+                raise ValueError(
+                    f"Invalid weight for product: {product.name}"
+                )
+
+            total_line_weight = (
+                unit_weight * quantity
+            ).quantize(Decimal("0.001"))
+
+            line_total = unit_price * quantity
+            declared_value += line_total
+
+            line_items.append({
+                "number": index,
+                "description": product.name[:512],
+                "price": float(unit_price),
+                "quantity": {
+                    "value": quantity,
+                    "unitOfMeasurement": "PCS"
+                },
+                "commodityCodes": [
+                    {
+                        "typeCode": "outbound",
+                        "value": hs_code
+                    }
+                ],
+                "exportReasonType": "permanent",
+                "manufacturerCountry": manufacturing_country,
+                "weight": {
+                    "netValue": float(total_line_weight),
+                    "grossValue": float(total_line_weight)
+                }
+            })
+
+        return line_items, declared_value.quantize(
+            Decimal("0.01")
+        )
+
 
     # --------------------------------------------------
     # CREATE DHL SHIPMENT
@@ -380,9 +493,6 @@ class DHLService:
                 timeout=60
             )
 
-            # response.raise_for_status()
-            # return response.json()
-            
             response.raise_for_status()
 
             data = response.json()
@@ -391,8 +501,7 @@ class DHLService:
 
             if not tracking_number:
                 logger.error(
-                    "DHL response missing shipmentTrackingNumber: %s",
-                    data
+                    "DHL response did not contain shipmentTrackingNumber."
                 )
                 raise ValueError(
                     "DHL did not return a shipment tracking number."
@@ -407,7 +516,7 @@ class DHLService:
                 response.status_code
             )
 
-            # Keep the DHL error response available for debugging.
+            # Keep the DHL validation details available to the caller.
             raise Exception(
                 f"DHL shipment creation failed: {response.text}"
             ) from e
@@ -475,8 +584,12 @@ class DHLService:
             "plannedShippingDate":
                 timezone.localdate().strftime("%Y-%m-%d"),
 
-            "isCustomsDeclarable":
-                "false",
+            "isCustomsDeclarable": (
+                str(
+                    settings.DHL_SHIPPER_COUNTRY.strip().upper()
+                    != order.country.strip().upper()
+                ).lower()
+            ),
 
             "unitOfMeasurement":
                 "metric"

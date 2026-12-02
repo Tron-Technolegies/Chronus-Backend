@@ -331,6 +331,20 @@ def add_products(request):
         name = data.get("name", "").strip()
         product_type = data.get("product_type")
 
+        hs_code = data.get("hs_code", "").strip() or None
+        country_of_manufacture = (
+            data.get("country_of_manufacture", "").strip().upper() or None
+        )
+
+        if country_of_manufacture and (
+            len(country_of_manufacture) != 2
+            or not country_of_manufacture.isalpha()
+        ):
+            return JsonResponse(
+                {"error": "Country of manufacture must be a valid two-letter ISO country code."},
+                status=400
+            )
+
         has_size_pricing = (
             data.get("has_size_pricing", "false").lower()
             in ["true", "1"]
@@ -891,6 +905,8 @@ def add_products(request):
             length=data.get("length", 10.00),
             width=data.get("width", 10.00),
             height=data.get("height", 10.00),
+            hs_code=hs_code,
+            country_of_manufacture=country_of_manufacture,
         )
 
         # --------------------------------------------------
@@ -935,6 +951,8 @@ def add_products(request):
 
             return JsonResponse({
                 "id": product.id,
+                "hs_code": product.hs_code,
+                "country_of_manufacture": product.country_of_manufacture,
                 "name": product.name,
                 "category": product.category_id,
                 "brand": product.brand_id,
@@ -1028,6 +1046,8 @@ def add_products(request):
                 return JsonResponse({
                     "message": "Colour and size product created successfully.",
                     "product_id": product.id,
+                    "hs_code": product.hs_code,
+                    "country_of_manufacture": product.country_of_manufacture,
                     "has_size_pricing": True,
                     "colors": [
                         {
@@ -1092,6 +1112,8 @@ def add_products(request):
             return JsonResponse({
                 "message": "Size-priced product created successfully.",
                 "product_id": product.id,
+                "hs_code": product.hs_code,
+                "country_of_manufacture": product.country_of_manufacture,
                 "has_size_pricing": True,
                 "image": product.image.url if product.image else None,
                 "images": [
@@ -1179,6 +1201,8 @@ def add_products(request):
         return JsonResponse({
             "message": "Variant product created successfully.",
             "product_id": product.id,
+            "hs_code": product.hs_code,
+            "country_of_manufacture": product.country_of_manufacture,
             "total_variants": len(variant_response),
             "variants": variant_response
         }, status=201)
@@ -1403,6 +1427,8 @@ def view_products(request):
             "length": str(product.length),
             "width": str(product.width),
             "height": str(product.height),
+            "hs_code": product.hs_code,
+            "country_of_manufacture": product.country_of_manufacture,
             "sizes": fine_art_sizes,
             "product_sizes": product_sizes,
             "colors": colors,
@@ -1504,6 +1530,8 @@ def view_single_product(request, product_id):
             "length": str(product.length),
             "width": str(product.width),
             "height": str(product.height),
+            "hs_code": product.hs_code,
+            "country_of_manufacture": product.country_of_manufacture,
             # Existing Fine Art size records; kept unchanged.
             "sizes": [
                 {
@@ -1776,6 +1804,30 @@ def update_product(request, product_id):
             length_raw = request.POST.get("length")
             width_raw = request.POST.get("width")
             height_raw = request.POST.get("height")
+            hs_code_raw = request.POST.get("hs_code")
+            country_of_manufacture_raw = request.POST.get(
+                "country_of_manufacture"
+            )
+
+            hs_code = (
+                hs_code_raw.strip() or None
+                if hs_code_raw is not None
+                else None
+            )
+
+            country_of_manufacture = (
+                country_of_manufacture_raw.strip().upper() or None
+                if country_of_manufacture_raw is not None
+                else None
+            )
+
+            if country_of_manufacture and (
+                len(country_of_manufacture) != 2
+                or not country_of_manufacture.isalpha()
+            ):
+                raise ValueError(
+                    "Country of manufacture must be a valid two-letter ISO country code."
+                )
 
             if name is not None:
                 name = name.strip()
@@ -2295,6 +2347,11 @@ def update_product(request, product_id):
             product.subcategory = subcategory
             product.brand = brand
             product.supplier = supplier
+            if hs_code_raw is not None:
+                product.hs_code = hs_code
+
+            if country_of_manufacture_raw is not None:
+                product.country_of_manufacture = country_of_manufacture
 
             if price is not None:
                 product.price = price
