@@ -569,6 +569,8 @@ class DHLService:
             "destinationCityName":
                 order.city,
 
+            "destinationPostalCode": order.postal_code.strip(),
+
             "weight":
                 float(weight),
 
