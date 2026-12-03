@@ -533,89 +533,197 @@ class DHLService:
     # GET AVAILABLE DHL PRODUCTS
     # --------------------------------------------------
 
-    def get_available_products(self, order):
+    
+    def get_available_products(
+        self,
+        order,
+        package_override=None,
+        planned_shipping_date=None,
+    ):
+        """
+        Check DHL product availability.
 
-        weight = self.calculate_weight(order)
+        package_override is optional and can be used to test
+        the exact packed dimensions entered in MyDHL+.
 
-        dimensions = self.calculate_dimensions(order)
+        Example:
+        {
+            "weight": 1.2,
+            "length": 30,
+            "width": 25,
+            "height": 20,
+        }
+        """
 
-        if not settings.DHL_SHIPPER_COUNTRY:
-            raise ValueError("DHL shipper country is missing.")
+        # --------------------------------------------------
+        # 1. GET PACKAGE DETAILS
+        # --------------------------------------------------
 
-        if not settings.DHL_SHIPPER_CITY:
-            raise ValueError("DHL shipper city is missing.")
+        if package_override:
+            weight = Decimal(str(package_override["weight"]))
 
-        if not order.country or not order.city:
-            raise ValueError(
-                "Destination country and city are required."
-            )
+            dimensions = {
+                "length": Decimal(str(package_override["length"])),
+                "width": Decimal(str(package_override["width"])),
+                "height": Decimal(str(package_override["height"])),
+            }
+        else:
+            weight = self.calculate_weight(order)
+            dimensions = self.calculate_dimensions(order)
+
+        if not weight.is_finite() or weight <= 0:
+            raise ValueError("Shipment weight must be greater than zero.")
+
+        for dimension, value in dimensions.items():
+            if not value.is_finite() or value <= 0:
+                raise ValueError(
+                    f"Shipment {dimension} must be greater than zero."
+                )
+
+        # --------------------------------------------------
+        # 2. VALIDATE ADDRESSES
+        # --------------------------------------------------
+
+        origin_country = (
+            settings.DHL_SHIPPER_COUNTRY or ""
+        ).strip().upper()
+
+        origin_city = (
+            settings.DHL_SHIPPER_CITY or ""
+        ).strip()
+
+        destination_country = (
+            order.country or ""
+        ).strip().upper()
+
+        destination_city = (
+            order.city or ""
+        ).strip()
+
+        destination_postal_code = (
+            order.postal_code or ""
+        ).strip()
+
+        if not origin_country or not origin_city:
+            raise ValueError("DHL shipper country or city is missing.")
+
+        if not destination_country or not destination_city:
+            raise ValueError("Destination country or city is missing.")
+
+        if len(origin_country) != 2 or not origin_country.isalpha():
+            raise ValueError("Invalid DHL shipper country code.")
+
+        if len(destination_country) != 2 or not destination_country.isalpha():
+            raise ValueError("Invalid destination country code.")
+
+        if not destination_postal_code:
+            raise ValueError("Destination postal code is required.")
+
+        if not self.account_number:
+            raise ValueError("DHL account number is missing.")
+
+        # --------------------------------------------------
+        # 3. PLANNED SHIPPING DATE
+        # --------------------------------------------------
+
+        if planned_shipping_date:
+            shipping_date = str(planned_shipping_date)
+        else:
+            shipping_date = timezone.localdate().strftime("%Y-%m-%d")
+
+        # --------------------------------------------------
+        # 4. CUSTOMS DECLARATION
+        # --------------------------------------------------
+
+        is_customs_declarable = (
+            origin_country != destination_country
+        )
+
+        # --------------------------------------------------
+        # 5. BUILD API PARAMETERS
+        # --------------------------------------------------
+
+        params = {
+            "accountNumber": self.account_number.strip(),
+
+            "originCountryCode": origin_country,
+            "originCityName": origin_city,
+
+            "destinationCountryCode": destination_country,
+            "destinationCityName": destination_city,
+            "destinationPostalCode": destination_postal_code,
+
+            "weight": float(weight),
+
+            "length": float(dimensions["length"]),
+            "width": float(dimensions["width"]),
+            "height": float(dimensions["height"]),
+
+            "plannedShippingDate": shipping_date,
+
+            "isCustomsDeclarable": str(
+                is_customs_declarable
+            ).lower(),
+
+            "unitOfMeasurement": "metric",
+        }
+
+        # Only send origin postal code when DHL has confirmed
+        # an actual valid postal code for the shipper address.
+        origin_postal_code = str(
+            getattr(settings, "DHL_SHIPPER_POSTAL_CODE", "") or ""
+        ).strip()
+
+        if origin_postal_code and origin_postal_code != "00000":
+            params["originPostalCode"] = origin_postal_code
 
         url = f"{self.base_url}/products"
 
-        params = {
+        # --------------------------------------------------
+        # 6. LOG REQUEST DETAILS
+        # --------------------------------------------------
 
-            "accountNumber":
-                self.account_number.strip(),
+        logger.info(
+            "DHL product availability request: "
+            "origin=%s, destination=%s, "
+            "weight=%s, dimensions=%s, date=%s, customs=%s",
+            f"{origin_city}, {origin_country}",
+            f"{destination_city}, {destination_country}",
+            weight,
+            dimensions,
+            shipping_date,
+            is_customs_declarable,
+        )
 
-            "originCountryCode":
-                settings.DHL_SHIPPER_COUNTRY.strip().upper(),
-
-            "originCityName":
-                settings.DHL_SHIPPER_CITY,
-
-            "destinationCountryCode":
-                order.country.strip().upper(),
-
-            "destinationCityName":
-                order.city,
-
-            "destinationPostalCode": order.postal_code.strip(),
-
-            "weight":
-                float(weight),
-
-            "length":
-                float(dimensions["length"]),
-
-            "width":
-                float(dimensions["width"]),
-
-            "height":
-                float(dimensions["height"]),
-
-            "plannedShippingDate":
-                timezone.localdate().strftime("%Y-%m-%d"),
-
-            "isCustomsDeclarable": (
-                str(
-                    settings.DHL_SHIPPER_COUNTRY.strip().upper()
-                    != order.country.strip().upper()
-                ).lower()
-            ),
-
-            "unitOfMeasurement":
-                "metric"
-
-        }
+        # --------------------------------------------------
+        # 7. CALL DHL API
+        # --------------------------------------------------
 
         try:
-
             response = requests.get(
                 url,
                 headers=self.get_headers(),
                 params=params,
-                timeout=60
+                timeout=60,
             )
 
             response.raise_for_status()
 
-            return response.json()
+            data = response.json()
+
+            logger.info(
+                "DHL product availability successful. HTTP %s",
+                response.status_code,
+            )
+
+            return data
 
         except requests.exceptions.HTTPError as e:
 
             logger.error(
-                "DHL products API returned HTTP %s.",
-                response.status_code
+                "DHL products API returned HTTP %s: %s",
+                response.status_code,
+                response.text,
             )
 
             raise Exception(
@@ -624,9 +732,7 @@ class DHLService:
 
         except requests.exceptions.RequestException as e:
 
-            logger.exception(
-                "DHL products API request failed."
-            )
+            logger.exception("DHL products API request failed.")
 
             raise Exception(
                 f"DHL connection error: {str(e)}"
