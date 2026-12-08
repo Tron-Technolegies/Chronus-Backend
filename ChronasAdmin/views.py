@@ -570,7 +570,7 @@ def add_products(request):
                     else None
                 )
 
-                if not size_price.is_finite() or size_price <= 0:
+                if not size_price.is_finite() or size_price < 0:
                     raise InvalidOperation
 
                 if size_stock < 0:
@@ -623,7 +623,7 @@ def add_products(request):
                     size_price = Decimal(str(item.get("price")))
                     size_stock = int(item.get("stock", 0))
 
-                    if not size_price.is_finite() or size_price <= 0:
+                    if not size_price.is_finite() or size_price < 0:
                         raise InvalidOperation
                     if size_stock < 0:
                         raise ValueError

@@ -319,6 +319,28 @@ class Order(models.Model):
 
     label_url = models.URLField(null=True, blank=True)
 
+        # DHL pickup details
+    dhl_pickup_confirmation_number = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True
+    )
+
+    dhl_pickup_status = models.CharField(
+        max_length=30,
+        default="not_requested"
+    )
+
+    dhl_pickup_scheduled_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+
+    dhl_pickup_response = models.JSONField(
+        null=True,
+        blank=True
+    )
+
     shipping_partner = models.ForeignKey("ShippingPartner",on_delete=models.SET_NULL,null=True,blank=True)
     shipping_charge = models.DecimalField(max_digits=12,decimal_places=2,default=0)
 
