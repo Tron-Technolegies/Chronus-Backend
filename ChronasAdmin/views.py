@@ -2037,7 +2037,7 @@ def update_product(request, product_id):
                             "size price"
                         )
 
-                        if size_price is None or size_price <= 0:
+                        if size_price is None or size_price < 0:
                             raise ValueError(
                                 "Invalid Fine Art size price."
                             )
@@ -2145,7 +2145,7 @@ def update_product(request, product_id):
                         raise ValueError("Each size must have a size name.")
 
                     size_price = parse_decimal(item.get("price"), "size price")
-                    if size_price is None or size_price <= 0:
+                    if size_price is None or size_price < 0:
                         raise ValueError("Each size must have a price greater than zero.")
 
                     size_stock = parse_integer(item.get("stock", 0), "size stock")
