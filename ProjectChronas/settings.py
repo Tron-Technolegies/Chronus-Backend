@@ -247,3 +247,6 @@ MICROSOFT_SENDER_EMAIL = os.getenv(
     "MICROSOFT_SENDER_EMAIL",
     "shipping@venicevision.com"
 )
+
+
+DHL_INCOTERM = "DAP"

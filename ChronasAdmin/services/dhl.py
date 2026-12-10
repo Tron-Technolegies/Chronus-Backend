@@ -267,6 +267,7 @@ class DHLService:
                     "A valid three-letter order currency is required "
                     "for customs declaration."
                 )
+            
 
             content["declaredValue"] = float(declared_value)
             content["declaredValueCurrency"] = currency
@@ -279,6 +280,7 @@ class DHLService:
                     "date": timezone.localdate().strftime("%Y-%m-%d"),
                 },
             }
+            content["incoterm"] = settings.DHL_INCOTERM
 
         address_line_1 = (order.address_line_1 or "").strip()
         address_line_2 = (order.address_line_2 or "").strip()
