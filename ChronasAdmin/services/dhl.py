@@ -1,4 +1,5 @@
 
+import json
 import base64
 import uuid
 import logging
@@ -272,7 +273,11 @@ class DHLService:
 
             content["exportDeclaration"] = {
                 "lineItems": line_items,
-                "exportReasonType": "permanent"
+                "exportReasonType": "permanent",
+                "invoice": {
+                    "number": f"INV-{order.id}",
+                    "date": timezone.localdate().strftime("%Y-%m-%d"),
+                },
             }
 
         address_line_1 = (order.address_line_1 or "").strip()
@@ -302,7 +307,7 @@ class DHLService:
 
             # Confirm this code is enabled for your DHL account and route.
             # It can be overridden in Django settings with DHL_PRODUCT_CODE.
-            "productCode": getattr(settings, "DHL_PRODUCT_CODE", "D"),
+            "productCode": getattr(settings, "DHL_PRODUCT_CODE", "P"),
 
             "accounts": [
                 {
@@ -482,7 +487,14 @@ class DHLService:
 
         url = f"{self.base_url}/shipments"
 
+     
+
         payload = self.build_payload(order)
+
+        logger.info(
+                    "DHL shipment payload: %s",
+                    json.dumps(payload, indent=2, default=str)
+                )
 
         try:
 
@@ -532,182 +544,182 @@ class DHLService:
 
 
     
-def create_pickup(self, order, planned_pickup_datetime, close_time="18:00"):
-    """
-    Create an on-demand DHL pickup for an existing DHL shipment.
-    Pickup date/time must be timezone-aware.
-    """
+    def create_pickup(self, order, planned_pickup_datetime, close_time="18:00"):
+        """
+        Create an on-demand DHL pickup for an existing DHL shipment.
+        Pickup date/time must be timezone-aware.
+        """
 
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
 
-    dubai_tz = ZoneInfo("Asia/Dubai")
+        dubai_tz = ZoneInfo("Asia/Dubai")
 
-    # Prevent duplicate pickup bookings.
-    if order.dhl_pickup_confirmation_number:
-        raise ValueError(
-            f"Pickup already booked: "
-            f"{order.dhl_pickup_confirmation_number}"
-        )
-
-    if not order.tracking_number:
-        raise ValueError(
-            "Create the DHL shipment before requesting its pickup."
-        )
-
-    if not isinstance(planned_pickup_datetime, datetime):
-        raise ValueError("A valid pickup datetime is required.")
-
-    if planned_pickup_datetime.tzinfo is None:
-        raise ValueError("Pickup datetime must be timezone-aware.")
-
-    pickup_datetime = planned_pickup_datetime.astimezone(dubai_tz)
-    now_dubai = timezone.now().astimezone(dubai_tz)
-
-    if pickup_datetime <= now_dubai:
-        raise ValueError("Pickup datetime must be in the future.")
-
-    if (pickup_datetime.date() - now_dubai.date()).days > 10:
-        raise ValueError(
-            "DHL pickup date cannot be more than 10 days ahead."
-        )
-
-    if close_time != "18:00":
-        raise ValueError("Pickup closing time must be 18:00.")
-
-    if pickup_datetime.strftime("%H:%M") != "10:00":
-        raise ValueError("Pickup ready time must be 10:00 AM Dubai time.")
-
-    # Validate existing shipment package details without invoking
-    # customs line-item validation from the shipment builder.
-    weight = self.calculate_weight(order)
-    dimensions = self.calculate_dimensions(order)
-
-    if not self.account_number:
-        raise ValueError("DHL account number is missing.")
-
-    shipper_country = (
-        settings.DHL_SHIPPER_COUNTRY or ""
-    ).strip().upper()
-
-    receiver_country = (order.country or "").strip().upper()
-
-    if len(shipper_country) != 2 or len(receiver_country) != 2:
-        raise ValueError("Valid shipper and receiver country codes are required.")
-
-    product_code = getattr(settings, "DHL_PRODUCT_CODE", "P")
-
-    if not product_code:
-        raise ValueError("DHL product code is missing.")
-
-    shipper_address = {
-        "addressLine1": settings.DHL_SHIPPER_ADDRESS,
-        "cityName": settings.DHL_SHIPPER_CITY,
-        "postalCode": settings.DHL_SHIPPER_POSTAL_CODE,
-        "countryCode": shipper_country,
-    }
-
-    shipper_contact = {
-        "companyName": settings.DHL_SHIPPER_NAME,
-        "fullName": settings.DHL_SHIPPER_NAME,
-        "phone": settings.DHL_SHIPPER_PHONE,
-    }
-
-    account = {
-        "typeCode": "shipper",
-        "number": self.account_number.strip(),
-    }
-
-    pickup_payload = {
-        "plannedPickupDateAndTime": (
-            pickup_datetime.strftime("%Y-%m-%dT%H:%M:%S GMT+04:00")
-        ),
-        "closeTime": close_time,
-        "location": "VENICE VISION shop, Bur Dubai",
-        "locationType": "business",
-        "accounts": [account],
-        "customerDetails": {
-            "shipperDetails": {
-                "postalAddress": shipper_address,
-                "contactInformation": shipper_contact,
-            }
-        },
-        "shipmentDetails": [
-            {
-                "productCode": product_code,
-                "accounts": [account],
-                "shipmentTrackingNumber": str(order.tracking_number),
-                "isCustomsDeclarable": (
-                    shipper_country != receiver_country
-                ),
-                "unitOfMeasurement": "metric",
-                "packages": [
-                    {
-                        "weight": float(weight),
-                        "dimensions": {
-                            "length": float(dimensions["length"]),
-                            "width": float(dimensions["width"]),
-                            "height": float(dimensions["height"]),
-                        },
-                    }
-                ],
-            }
-        ],
-    }
-
-    url = f"{self.base_url}/pickups"
-
-    try:
-        response = requests.post(
-            url,
-            json=pickup_payload,
-            headers=self.get_headers(),
-            timeout=60,
-        )
-
-        response.raise_for_status()
-        data = response.json()
-
-        confirmation_numbers = data.get(
-            "dispatchConfirmationNumbers", []
-        )
-
-        if not confirmation_numbers:
+        # Prevent duplicate pickup bookings.
+        if order.dhl_pickup_confirmation_number:
             raise ValueError(
-                "DHL did not return a pickup confirmation number."
+                f"Pickup already booked: "
+                f"{order.dhl_pickup_confirmation_number}"
             )
 
-        order.dhl_pickup_confirmation_number = str(
-            confirmation_numbers[0]
-        )
-        order.dhl_pickup_status = "booked"
-        order.dhl_pickup_scheduled_at = pickup_datetime
-        order.dhl_pickup_response = data
+        if not order.tracking_number:
+            raise ValueError(
+                "Create the DHL shipment before requesting its pickup."
+            )
 
-        order.save(update_fields=[
-            "dhl_pickup_confirmation_number",
-            "dhl_pickup_status",
-            "dhl_pickup_scheduled_at",
-            "dhl_pickup_response",
-        ])
+        if not isinstance(planned_pickup_datetime, datetime):
+            raise ValueError("A valid pickup datetime is required.")
 
-        return data
+        if planned_pickup_datetime.tzinfo is None:
+            raise ValueError("Pickup datetime must be timezone-aware.")
 
-    except requests.exceptions.HTTPError as e:
-        logger.error(
-            "DHL pickup API returned HTTP %s: %s",
-            response.status_code,
-            response.text,
-        )
-        raise Exception(
-            f"DHL pickup booking failed: {response.text}"
-        ) from e
+        pickup_datetime = planned_pickup_datetime.astimezone(dubai_tz)
+        now_dubai = timezone.now().astimezone(dubai_tz)
 
-    except requests.exceptions.RequestException as e:
-        logger.exception("DHL pickup request failed.")
-        raise Exception(
-            f"DHL pickup connection error: {str(e)}"
-        ) from e
+        if pickup_datetime <= now_dubai:
+            raise ValueError("Pickup datetime must be in the future.")
+
+        if (pickup_datetime.date() - now_dubai.date()).days > 10:
+            raise ValueError(
+                "DHL pickup date cannot be more than 10 days ahead."
+            )
+
+        if close_time != "18:00":
+            raise ValueError("Pickup closing time must be 18:00.")
+
+        if pickup_datetime.strftime("%H:%M") != "10:00":
+            raise ValueError("Pickup ready time must be 10:00 AM Dubai time.")
+
+        # Validate existing shipment package details without invoking
+        # customs line-item validation from the shipment builder.
+        weight = self.calculate_weight(order)
+        dimensions = self.calculate_dimensions(order)
+
+        if not self.account_number:
+            raise ValueError("DHL account number is missing.")
+
+        shipper_country = (
+            settings.DHL_SHIPPER_COUNTRY or ""
+        ).strip().upper()
+
+        receiver_country = (order.country or "").strip().upper()
+
+        if len(shipper_country) != 2 or len(receiver_country) != 2:
+            raise ValueError("Valid shipper and receiver country codes are required.")
+
+        product_code = getattr(settings, "DHL_PRODUCT_CODE", "P")
+
+        if not product_code:
+            raise ValueError("DHL product code is missing.")
+
+        shipper_address = {
+            "addressLine1": settings.DHL_SHIPPER_ADDRESS,
+            "cityName": settings.DHL_SHIPPER_CITY,
+            "postalCode": settings.DHL_SHIPPER_POSTAL_CODE,
+            "countryCode": shipper_country,
+        }
+
+        shipper_contact = {
+            "companyName": settings.DHL_SHIPPER_NAME,
+            "fullName": settings.DHL_SHIPPER_NAME,
+            "phone": settings.DHL_SHIPPER_PHONE,
+        }
+
+        account = {
+            "typeCode": "shipper",
+            "number": self.account_number.strip(),
+        }
+
+        pickup_payload = {
+            "plannedPickupDateAndTime": (
+                pickup_datetime.strftime("%Y-%m-%dT%H:%M:%S GMT+04:00")
+            ),
+            "closeTime": close_time,
+            "location": "VENICE VISION shop, Bur Dubai",
+            "locationType": "business",
+            "accounts": [account],
+            "customerDetails": {
+                "shipperDetails": {
+                    "postalAddress": shipper_address,
+                    "contactInformation": shipper_contact,
+                }
+            },
+            "shipmentDetails": [
+                {
+                    "productCode": product_code,
+                    "accounts": [account],
+                    "shipmentTrackingNumber": str(order.tracking_number),
+                    "isCustomsDeclarable": (
+                        shipper_country != receiver_country
+                    ),
+                    "unitOfMeasurement": "metric",
+                    "packages": [
+                        {
+                            "weight": float(weight),
+                            "dimensions": {
+                                "length": float(dimensions["length"]),
+                                "width": float(dimensions["width"]),
+                                "height": float(dimensions["height"]),
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+
+        url = f"{self.base_url}/pickups"
+
+        try:
+            response = requests.post(
+                url,
+                json=pickup_payload,
+                headers=self.get_headers(),
+                timeout=60,
+            )
+
+            response.raise_for_status()
+            data = response.json()
+
+            confirmation_numbers = data.get(
+                "dispatchConfirmationNumbers", []
+            )
+
+            if not confirmation_numbers:
+                raise ValueError(
+                    "DHL did not return a pickup confirmation number."
+                )
+
+            order.dhl_pickup_confirmation_number = str(
+                confirmation_numbers[0]
+            )
+            order.dhl_pickup_status = "booked"
+            order.dhl_pickup_scheduled_at = pickup_datetime
+            order.dhl_pickup_response = data
+
+            order.save(update_fields=[
+                "dhl_pickup_confirmation_number",
+                "dhl_pickup_status",
+                "dhl_pickup_scheduled_at",
+                "dhl_pickup_response",
+            ])
+
+            return data
+
+        except requests.exceptions.HTTPError as e:
+            logger.error(
+                "DHL pickup API returned HTTP %s: %s",
+                response.status_code,
+                response.text,
+            )
+            raise Exception(
+                f"DHL pickup booking failed: {response.text}"
+            ) from e
+
+        except requests.exceptions.RequestException as e:
+            logger.exception("DHL pickup request failed.")
+            raise Exception(
+                f"DHL pickup connection error: {str(e)}"
+            ) from e
 
     # --------------------------------------------------
     # GET AVAILABLE DHL PRODUCTS
