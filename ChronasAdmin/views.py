@@ -3390,6 +3390,39 @@ def order_detail_api(request, id):
 
     return JsonResponse(data)
 
+
+@require_http_methods(["GET"])
+@admin_access(StoreManagerOrSuperAdmin)
+def order_tracking_api(request, order_id):
+    order = get_object_or_404(Order, id=order_id)
+
+    tracking_number = order.tracking_number
+
+    if not tracking_number:
+        return JsonResponse(
+            {"error": "No DHL tracking number found for this order."},
+            status=400
+        )
+
+    try:
+        from ChronasAdmin.services.dhl import DHLService
+
+        dhl = DHLService()
+        tracking_data = dhl.track_shipment(tracking_number)
+
+        return JsonResponse({
+            "order_id": order.id,
+            "carrier": order.carrier,
+            "tracking_number": tracking_number,
+            "tracking_link": order.tracking_link,
+            "tracking_data": tracking_data
+        }, status=200)
+
+    except Exception as e:
+        return JsonResponse({
+            "error": "Unable to retrieve DHL tracking information.",
+            "details": str(e)
+        }, status=502)
     
 @csrf_exempt
 @require_http_methods(["POST"])
