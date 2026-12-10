@@ -545,6 +545,44 @@ class DHLService:
 
 
 
+    def track_shipment(self, tracking_number):
+        if not tracking_number or not str(tracking_number).strip():
+            raise ValueError("DHL tracking number is required.")
+
+        tracking_number = str(tracking_number).strip()
+
+        url = (
+            f"{self.base_url}/shipments/"
+            f"{tracking_number}/tracking"
+        )
+
+        try:
+            response = requests.get(
+                url,
+                headers=self.get_headers(),
+                timeout=60
+            )
+
+            response.raise_for_status()
+
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            logger.error(
+                "DHL tracking API returned HTTP %s: %s",
+                response.status_code,
+                response.text
+            )
+            raise Exception(
+                f"DHL tracking failed: {response.text}"
+            ) from e
+
+        except requests.exceptions.RequestException as e:
+            logger.exception("DHL tracking API request failed.")
+            raise Exception(
+                f"DHL tracking connection error: {str(e)}"
+            ) from e
+
     
     def create_pickup(self, order, planned_pickup_datetime, close_time="18:00"):
         """
