@@ -1053,28 +1053,24 @@ class DHLService:
         )
 
         payload = {
-            "customerDetails": {
-                "shipperDetails": {
-                    "postalAddress": {
-                        "cityName": settings.DHL_SHIPPER_CITY,
-                        "postalCode": settings.DHL_SHIPPER_POSTAL_CODE,
-                        "countryCode": origin_country,
-                        "addressLine1": settings.DHL_SHIPPER_ADDRESS,
-                    }
-                },
-                "receiverDetails": {
-                    "postalAddress": {
-                        "cityName": destination["city"],
-                        "postalCode": destination["postal_code"],
-                        "countryCode": destination_country,
-                        "addressLine1": destination["address_line_1"],
-                        "addressLine2": (
-                            destination.get("address_line_2")
-                            or destination["address_line_1"]
-                        ),
-                    }
-                }
+        "customerDetails": {
+            "shipperDetails": {
+                "cityName": settings.DHL_SHIPPER_CITY,
+                "postalCode": settings.DHL_SHIPPER_POSTAL_CODE,
+                "countryCode": origin_country,
+                "addressLine1": settings.DHL_SHIPPER_ADDRESS,
             },
+            "receiverDetails": {
+                "cityName": destination["city"],
+                "postalCode": destination["postal_code"],
+                "countryCode": destination_country,
+                "addressLine1": destination["address_line_1"],
+                "addressLine2": (
+                    destination.get("address_line_2")
+                    or destination["address_line_1"]
+                ),
+            }
+        },
 
             "accounts": [
                 {
