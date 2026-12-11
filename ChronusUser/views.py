@@ -640,8 +640,10 @@ def checkout(request):
         subtotal += item.quantity * item.price
 
     # 4. Calculate shipping and total
-    shipping_charge = shipping_partner.shipping_charge
-    total = subtotal + shipping_charge
+    # shipping_charge = shipping_partner.shipping_charge
+    # total = subtotal + shipping_charge
+
+
 
     # 5. Validate stock and lock the relevant stock rows.
     stock_updates = []
@@ -764,23 +766,7 @@ def checkout(request):
                 )
 
             stock_updates.append((locked_product, item.quantity))
-        # else:
-        #     locked_product = Product.objects.select_for_update().get(
-        #         id=item.product_id
-        #     )
-
-        #     if locked_product.stock < item.quantity:
-        #         return Response(
-        #             {
-        #                 "error": (
-        #                     f"Only {locked_product.stock} item(s) available "
-        #                     f"for {product.name}"
-        #                 )
-        #             },
-        #             status=400
-        #         )
-
-        #     stock_updates.append((locked_product, item.quantity))
+    
 
     # 6. Guest checkout
     guest_id = None
@@ -830,6 +816,85 @@ def checkout(request):
     if not address_line_1 or not city or not country:
         return Response({"error": "Shipping address required"}, status=400)
 
+    # 9. Validate selected DHL service and recalculate its price
+
+    if shipping_partner.name.strip().lower() != "dhl":
+        return Response(
+            {"error": "Only DHL shipping is currently supported"},
+            status=400
+        )
+
+    dhl_service_code = request.data.get("dhl_service_code")
+
+    if not dhl_service_code:
+        return Response(
+            {"error": "Please select a DHL shipping service"},
+            status=400
+        )
+
+    destination = {
+        "name": receiver_name,
+        "address_line_1": address_line_1,
+        "address_line_2": address_line_2 or "",
+        "city": city,
+        "state": state or "",
+        "postal_code": postal_code,
+        "country": country,
+    }
+
+    # Fetch fresh DHL rates from DHL
+    dhl_service = DHLService()
+
+    dhl_rates = dhl_service.get_shipping_rates(
+        items=items,
+        destination=destination
+    )
+
+    # Find the selected service in the fresh DHL response
+    selected_rate = next(
+        (
+            rate for rate in dhl_rates
+            if str(rate["service_code"]) == str(dhl_service_code)
+            and Decimal(str(rate["price"])) > Decimal("0.00")
+            and rate["currency"] == "AED"
+        ),
+        None
+    )
+
+    if not selected_rate:
+        return Response(
+            {
+                "error": (
+                    "The selected DHL service is unavailable. "
+                    "Please refresh the shipping rates and select another service."
+                )
+            },
+            status=400
+        )
+
+    # Apply the admin-configured markup
+    config = DHLShippingRateConfig.get_config()
+
+    dhl_price = Decimal(str(selected_rate["price"]))
+
+    markup_percentage = Decimal(str(config.markup_percentage))
+
+    markup_amount = (
+        dhl_price * markup_percentage / Decimal("100")
+    )
+
+    shipping_charge = (
+        dhl_price + markup_amount
+    ).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP
+    )
+
+    total = subtotal + shipping_charge
+
+    dhl_service_name = selected_rate["service_name"]
+
+
     # 9. Create shipping address string
     shipping_address = (
         f"{receiver_name}, {address_line_1}, {address_line_2}, "
@@ -852,6 +917,8 @@ def checkout(request):
         shipping_address=shipping_address,
         shipping_partner=shipping_partner,
         shipping_charge=shipping_charge,
+        dhl_service_code=dhl_service_code,
+        dhl_service_name=dhl_service_name,
         total_amount=total,
         currency=currency
     )
@@ -901,7 +968,9 @@ def checkout(request):
             "subtotal": converted_subtotal,
             "shipping_partner": {
                 "id": shipping_partner.id,
-                "name": shipping_partner.name
+                "name": shipping_partner.name,
+                "service_code": dhl_service_code,
+                "service_name": dhl_service_name
             },
             "shipping_charge": converted_shipping,
             "amount": converted_total,
@@ -6068,11 +6137,32 @@ from rest_framework.response import Response
 from ChronasAdmin.models import ShippingPartner
 
 
+# @api_view(["GET"])
+# @permission_classes([AllowAny])
+# def user_shipping_partners(request):
+
+#     currency = request.GET.get("currency", "AED").upper()
+#     partners = ShippingPartner.objects.filter(
+#         availability="available"
+#     ).order_by("name")
+
+#     data = []
+
+#     for partner in partners:
+#         data.append({
+#             "id": partner.id,
+#             "name": partner.name,
+#             "shipping_charge":convert_price(partner.shipping_charge, currency),
+#             "estimated_delivery": partner.estimated_delivery,
+#             "availability": partner.availability,
+#         })
+
+#     return Response(data)
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def user_shipping_partners(request):
 
-    currency = request.GET.get("currency", "AED").upper()
     partners = ShippingPartner.objects.filter(
         availability="available"
     ).order_by("name")
@@ -6080,17 +6170,24 @@ def user_shipping_partners(request):
     data = []
 
     for partner in partners:
-        data.append({
+        partner_data = {
             "id": partner.id,
             "name": partner.name,
-            "shipping_charge":convert_price(partner.shipping_charge, currency),
             "estimated_delivery": partner.estimated_delivery,
             "availability": partner.availability,
-        })
+        }
+
+        # Keep static pricing for other shipping partners.
+        # DHL pricing comes from the live DHL rates endpoint.
+        if partner.name.strip().lower() != "dhl":
+            currency = request.GET.get("currency", "AED").upper()
+            partner_data["shipping_charge"] = convert_price(
+                partner.shipping_charge, currency
+            )
+
+        data.append(partner_data)
 
     return Response(data)
-
-
 
 
 from django.db import transaction

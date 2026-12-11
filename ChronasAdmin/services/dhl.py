@@ -295,7 +295,12 @@ class DHLService:
             "postalCode": order.postal_code,
             "countryCode": receiver_country,
         }
+        product_code = (order.dhl_service_code or "").strip()
 
+        if not product_code:
+            raise ValueError(
+                f"DHL service code is missing for order #{order.id}"
+            )
         payload = {
 
             "plannedShippingDateAndTime":
@@ -309,7 +314,8 @@ class DHLService:
 
             # Confirm this code is enabled for your DHL account and route.
             # It can be overridden in Django settings with DHL_PRODUCT_CODE.
-            "productCode": getattr(settings, "DHL_PRODUCT_CODE", "P"),
+            # "productCode": getattr(settings, "DHL_PRODUCT_CODE", "P"),
+             "productCode": product_code,
 
             "accounts": [
                 {
