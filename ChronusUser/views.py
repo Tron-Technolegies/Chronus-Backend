@@ -6383,6 +6383,8 @@ def get_dhl_rates(request):
         for rate in dhl_rates:
 
             dhl_price = Decimal(str(rate["price"]))
+            if dhl_price <= Decimal("0.00"):
+                continue
 
             markup_amount = (
                 dhl_price * markup_percentage / Decimal("100")
