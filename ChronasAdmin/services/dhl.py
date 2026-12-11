@@ -975,6 +975,7 @@ class DHLService:
     # GET ACTUAL DHL SHIPPING RATES
     # --------------------------------------------------
 
+    
     def get_shipping_rates(
         self,
         items,
@@ -1030,9 +1031,7 @@ class DHLService:
             height += product_height * item.quantity
 
         origin_country = settings.DHL_SHIPPER_COUNTRY.strip().upper()
-        destination_country = (
-            destination["country"].strip().upper()
-        )
+        destination_country = destination["country"].strip().upper()
 
         if not self.account_number:
             raise ValueError("DHL account number is missing.")
@@ -1053,24 +1052,24 @@ class DHLService:
         )
 
         payload = {
-        "customerDetails": {
-            "shipperDetails": {
-                "cityName": settings.DHL_SHIPPER_CITY,
-                "postalCode": settings.DHL_SHIPPER_POSTAL_CODE,
-                "countryCode": origin_country,
-                "addressLine1": settings.DHL_SHIPPER_ADDRESS,
+            "customerDetails": {
+                "shipperDetails": {
+                    "cityName": settings.DHL_SHIPPER_CITY,
+                    "postalCode": settings.DHL_SHIPPER_POSTAL_CODE,
+                    "countryCode": origin_country,
+                    "addressLine1": settings.DHL_SHIPPER_ADDRESS,
+                },
+                "receiverDetails": {
+                    "cityName": destination["city"],
+                    "postalCode": destination["postal_code"],
+                    "countryCode": destination_country,
+                    "addressLine1": destination["address_line_1"],
+                    "addressLine2": (
+                        destination.get("address_line_2")
+                        or destination["address_line_1"]
+                    ),
+                }
             },
-            "receiverDetails": {
-                "cityName": destination["city"],
-                "postalCode": destination["postal_code"],
-                "countryCode": destination_country,
-                "addressLine1": destination["address_line_1"],
-                "addressLine2": (
-                    destination.get("address_line_2")
-                    or destination["address_line_1"]
-                ),
-            }
-        },
 
             "accounts": [
                 {
@@ -1130,13 +1129,35 @@ class DHLService:
                 if not selected_price:
                     continue
 
+                price_value = selected_price.get("price")
+
+                if price_value is None:
+                    raise ValueError(
+                        "DHL billing rate is missing its price."
+                    )
+
+                configured_currency = (
+                    settings.DHL_BILLING_CURRENCY.strip().upper()
+                )
+
+                currency = (
+                    selected_price.get("priceCurrency")
+                    or configured_currency
+                ).strip().upper()
+
+                if currency != configured_currency:
+                    raise ValueError(
+                        f"Unexpected DHL billing currency: {currency}"
+                    )
+
                 rates.append({
                     "service_code": product.get("productCode"),
                     "service_name": product.get("productName"),
-                    "price": str(selected_price["price"]),
-                    "currency": selected_price["priceCurrency"],
+                    "price": str(price_value),
+                    "currency": currency,
                 })
 
+            # Validate after processing all DHL products
             if not rates:
                 raise ValueError(
                     "DHL returned no account billing rates."
