@@ -6193,3 +6193,134 @@ def release_order_stock(order_id):
         print(f"Stock restored for order {order.id}", flush=True)
 
         return True
+
+
+
+from decimal import Decimal, ROUND_HALF_UP
+
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+
+from ChronasAdmin.services.dhl import DHLService
+from ChronasAdmin.models import DHLShippingRateConfig
+
+import logging
+logger = logging.getLogger(__name__)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def get_dhl_rates(request):
+
+    try:
+        # 1. Get cart
+        cart = get_cart(request)
+
+        items = CartItem.objects.select_related(
+            "product",
+            "variant",
+            "size",
+            "product_size",
+            "frame",
+            "material"
+        ).filter(cart=cart)
+
+        if not items.exists():
+            return Response(
+                {"error": "Cart is empty"},
+                status=400
+            )
+
+        # 2. Get destination details
+        destination = {
+            "name": request.data.get("receiver_name"),
+            "address_line_1": request.data.get("address_line_1"),
+            "address_line_2": request.data.get("address_line_2", ""),
+            "city": request.data.get("city"),
+            "state": request.data.get("state", ""),
+            "postal_code": request.data.get("postal_code"),
+            "country": request.data.get("country"),
+        }
+
+        required_fields = [
+            "name",
+            "address_line_1",
+            "city",
+            "postal_code",
+            "country"
+        ]
+
+        missing_fields = [
+            field for field in required_fields
+            if not destination.get(field)
+        ]
+
+        if missing_fields:
+            return Response(
+                {
+                    "error": "Missing destination details",
+                    "missing_fields": missing_fields
+                },
+                status=400
+            )
+
+        # 3. Get DHL rates
+        dhl_service = DHLService()
+
+        dhl_rates = dhl_service.get_shipping_rates(
+            items=items,
+            destination=destination
+        )
+
+        # 4. Get admin-configured markup
+        config = DHLShippingRateConfig.get_config()
+
+        markup_percentage = Decimal(
+            str(config.markup_percentage)
+        )
+
+        # 5. Apply markup to each DHL service
+        final_rates = []
+
+        for rate in dhl_rates:
+
+            dhl_price = Decimal(str(rate["price"]))
+
+            markup_amount = (
+                dhl_price * markup_percentage / Decimal("100")
+            )
+
+            final_price = (
+                dhl_price + markup_amount
+            ).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP
+            )
+
+            final_rates.append({
+                "service_code": rate["service_code"],
+                "service_name": rate["service_name"],
+                "shipping_charge": str(final_price),
+                "currency": rate["currency"],
+            })
+
+        # 6. Return customer-facing rates
+        return Response({
+            "shipping_partner": "DHL",
+            "rates": final_rates
+        })
+
+    except ValueError as e:
+        return Response(
+            {"error": str(e)},
+            status=400
+        )
+
+    except Exception:
+        logger.exception("DHL rate retrieval failed")
+
+        return Response(
+            {"error": "Unable to retrieve DHL shipping rates"},
+            status=502
+        )

@@ -4819,3 +4819,49 @@ def delete_shipping_partner(request, id):
         "message": "Shipping partner deleted successfully"
     })
 
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework import status
+
+from .models import DHLShippingRateConfig
+from decimal import Decimal, InvalidOperation
+
+@api_view(["GET", "POST"])
+@permission_classes([SuperAdminPermission])
+def dhl_markup_settings(request):
+
+    config = DHLShippingRateConfig.get_config()
+
+    if request.method == "GET":
+        return Response({
+            "markup_percentage": str(config.markup_percentage)
+        })
+
+    markup = request.data.get("markup_percentage")
+
+    if markup is None:
+        return Response(
+            {"error": "markup_percentage is required"},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    try:
+        markup = Decimal(str(markup))
+
+        if not markup.is_finite() or markup < 0 or markup > 100:
+            raise ValueError
+
+    except (InvalidOperation, ValueError, TypeError):
+        return Response(
+            {"error": "Markup must be between 0 and 100"},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    config.markup_percentage = markup
+    config.save()
+
+    return Response({
+        "message": "DHL markup updated successfully",
+        "markup_percentage": str(config.markup_percentage)
+    })

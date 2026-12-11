@@ -53,7 +53,9 @@ urlpatterns = [
     path("profile/update/", views.update_profile, name="update-profile"),
     path("profile/", views.view_profile, name="view_profile"),
 
-    path('view_shipping_partners_by_user', views.user_shipping_partners, name='user_shipping_partners')
+    path('view_shipping_partners_by_user', views.user_shipping_partners, name='user_shipping_partners'),
+
+    path("dhl/rates/", views.get_dhl_rates, name="get_dhl_rates"),
 
     
 ]

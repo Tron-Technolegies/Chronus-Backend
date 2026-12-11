@@ -969,3 +969,197 @@ class DHLService:
             raise Exception(
                 f"DHL connection error: {str(e)}"
             ) from e
+            
+    
+    # --------------------------------------------------
+    # GET ACTUAL DHL SHIPPING RATES
+    # --------------------------------------------------
+
+    def get_shipping_rates(
+        self,
+        items,
+        destination,
+        planned_shipping_date=None,
+    ):
+        """
+        Fetch account-specific DHL shipping rates.
+        """
+
+        weight = Decimal("0.00")
+        length = Decimal("0.00")
+        width = Decimal("0.00")
+        height = Decimal("0.00")
+
+        items = list(items)
+
+        if not items:
+            raise ValueError("Cart is empty.")
+
+        # Calculate total package weight and dimensions
+        for item in items:
+
+            product = item.product
+
+            if not product:
+                raise ValueError(
+                    f"Product missing for cart item {item.id}"
+                )
+
+            product_weight = Decimal(str(product.weight or 0))
+            product_length = Decimal(str(product.length or 0))
+            product_width = Decimal(str(product.width or 0))
+            product_height = Decimal(str(product.height or 0))
+
+            if product_weight <= 0:
+                raise ValueError(
+                    f"Invalid weight for {product.name}"
+                )
+
+            if not all([
+                product_length > 0,
+                product_width > 0,
+                product_height > 0
+            ]):
+                raise ValueError(
+                    f"Invalid dimensions for {product.name}"
+                )
+
+            weight += product_weight * item.quantity
+            length = max(length, product_length)
+            width = max(width, product_width)
+            height += product_height * item.quantity
+
+        origin_country = settings.DHL_SHIPPER_COUNTRY.strip().upper()
+        destination_country = (
+            destination["country"].strip().upper()
+        )
+
+        if not self.account_number:
+            raise ValueError("DHL account number is missing.")
+
+        if not settings.DHL_SHIPPER_CITY:
+            raise ValueError("DHL shipper city is missing.")
+
+        if not settings.DHL_SHIPPER_POSTAL_CODE:
+            raise ValueError("DHL shipper postal code is missing.")
+
+        shipping_date = (
+            planned_shipping_date
+            or timezone.localdate().strftime("%Y-%m-%d")
+        )
+
+        is_customs_declarable = (
+            origin_country != destination_country
+        )
+
+        payload = {
+            "customerDetails": {
+                "shipperDetails": {
+                    "postalAddress": {
+                        "cityName": settings.DHL_SHIPPER_CITY,
+                        "postalCode": settings.DHL_SHIPPER_POSTAL_CODE,
+                        "countryCode": origin_country,
+                        "addressLine1": settings.DHL_SHIPPER_ADDRESS,
+                    }
+                },
+                "receiverDetails": {
+                    "postalAddress": {
+                        "cityName": destination["city"],
+                        "postalCode": destination["postal_code"],
+                        "countryCode": destination_country,
+                        "addressLine1": destination["address_line_1"],
+                        "addressLine2": (
+                            destination.get("address_line_2")
+                            or destination["address_line_1"]
+                        ),
+                    }
+                }
+            },
+
+            "accounts": [
+                {
+                    "typeCode": "shipper",
+                    "number": self.account_number.strip()
+                }
+            ],
+
+            "plannedShippingDateAndTime": (
+                f"{shipping_date}T12:00:00 GMT+04:00"
+            ),
+
+            "unitOfMeasurement": "metric",
+            "isCustomsDeclarable": is_customs_declarable,
+
+            "packages": [
+                {
+                    "weight": float(weight),
+                    "dimensions": {
+                        "length": float(length),
+                        "width": float(width),
+                        "height": float(height)
+                    }
+                }
+            ]
+        }
+
+        url = f"{self.base_url}/rates"
+
+        try:
+            response = requests.post(
+                url,
+                json=payload,
+                headers=self.get_headers(),
+                timeout=60
+            )
+
+            response.raise_for_status()
+
+            data = response.json()
+
+            rates = []
+
+            for product in data.get("products", []):
+
+                prices = product.get("totalPrice", [])
+
+                # Prefer DHL account billing price
+                selected_price = next(
+                    (
+                        price for price in prices
+                        if price.get("currencyType") == "BILLC"
+                    ),
+                    None
+                )
+
+                if not selected_price:
+                    continue
+
+                rates.append({
+                    "service_code": product.get("productCode"),
+                    "service_name": product.get("productName"),
+                    "price": str(selected_price["price"]),
+                    "currency": selected_price["priceCurrency"],
+                })
+
+            if not rates:
+                raise ValueError(
+                    "DHL returned no account billing rates."
+                )
+
+            return rates
+
+        except requests.exceptions.HTTPError as e:
+            logger.error(
+                "DHL rates API error %s: %s",
+                response.status_code,
+                response.text
+            )
+            raise ValueError(
+                f"DHL rate request failed: {response.text}"
+            ) from e
+
+        except requests.exceptions.RequestException as e:
+            logger.exception("DHL rates connection failed.")
+            raise ValueError(
+                "Unable to connect to DHL rates API."
+            ) from e

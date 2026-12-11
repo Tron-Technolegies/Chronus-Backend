@@ -75,4 +75,11 @@ urlpatterns = [
 
     path("orders/<int:order_id>/tracking/",views.order_tracking_api,name="order_tracking_api"),
 
+
+
+    # DHL Shipping Rates
+    path("dhl/markup/", views.dhl_markup_settings, name="dhl_markup_settings"),
+
+
+
 ]
