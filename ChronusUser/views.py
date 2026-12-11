@@ -813,9 +813,29 @@ def checkout(request):
         postal_code = request.data.get("postal_code", "")
 
     # 8. Validate address
-    if not address_line_1 or not city or not country:
-        return Response({"error": "Shipping address required"}, status=400)
+    # if not address_line_1 or not city or not country:
+    #     return Response({"error": "Shipping address required"}, status=400)
+    required_fields = {
+    "receiver_name": receiver_name,
+    "address_line_1": address_line_1,
+    "city": city,
+    "postal_code": postal_code,
+    "country": country,
+    }
 
+    missing_fields = [
+        field for field, value in required_fields.items()
+        if not value or not str(value).strip()
+    ]
+
+    if missing_fields:
+        return Response(
+            {
+                "error": "Complete shipping address is required",
+                "missing_fields": missing_fields
+            },
+            status=400
+        )
     # 9. Validate selected DHL service and recalculate its price
 
     if shipping_partner.name.strip().lower() != "dhl":
