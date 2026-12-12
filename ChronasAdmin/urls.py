@@ -1,5 +1,5 @@
 from django.urls import path
-from ChronasAdmin import views
+from . import views
 
 urlpatterns = [
     path("adminlogin/", views.admin_login, name='login'),
@@ -75,11 +75,12 @@ urlpatterns = [
 
     path("orders/<int:order_id>/tracking/",views.order_tracking_api,name="order_tracking_api"),
 
-
-
     # DHL Shipping Rates
     path("dhl/markup/", views.dhl_markup_settings, name="dhl_markup_settings"),
 
-
-
-]
+        # LOCAL SAME-DAY DELIVERY
+    path("local-delivery/", views.list_local_delivery_requests, name="list_local_delivery_requests"),
+    path("local-delivery/<int:request_id>/", views.local_delivery_request_detail, name="local_delivery_request_detail"),
+    path("local-delivery/<int:request_id>/update/", views.update_local_delivery_request, name="update_local_delivery_request"),
+    
+    ]

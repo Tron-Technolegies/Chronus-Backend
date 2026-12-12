@@ -10,7 +10,7 @@ from datetime import datetime
 import cloudinary.uploader
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.decorators import api_view, permission_classes
-from ChronasAdmin.models import Category, Brand, FineArtSize, Product, Order, Coupon, ProductImage, SubCategory
+from ChronasAdmin.models import Category, Brand, FineArtSize, Product, Order, Coupon, ProductImage, SubCategory, LocalDeliveryRequest
 from ChronasAdmin.shipping.unified import create_unified_shipment
 from ChronusUser.models import Cart, CartItem
 from .models import ProductSize
@@ -4865,3 +4865,177 @@ def dhl_markup_settings(request):
         "message": "DHL markup updated successfully",
         "markup_percentage": str(config.markup_percentage)
     })
+
+
+
+from decimal import Decimal, InvalidOperation
+
+
+@require_http_methods(["GET"])
+@admin_access(StoreManagerOrSuperAdmin)
+def list_local_delivery_requests(request):
+
+    requests_list = LocalDeliveryRequest.objects.all().order_by("-created_at")
+
+    data = []
+
+    for obj in requests_list:
+        data.append({
+            "id": obj.id,
+            "request_id": obj.request_id,
+            "customer_name": obj.customer_name,
+            "email": obj.email,
+            "phone": obj.phone,
+            "subtotal": str(obj.subtotal),
+            "currency": obj.currency,
+            "delivery_charge": (
+                str(obj.delivery_charge)
+                if obj.delivery_charge is not None else None
+            ),
+            "status": obj.status,
+            "created_at": obj.created_at.isoformat(),
+        })
+
+    return JsonResponse({"requests": data}, status=200)
+
+
+@require_http_methods(["GET"])
+@admin_access(StoreManagerOrSuperAdmin)
+def local_delivery_request_detail(request, request_id):
+
+    obj = LocalDeliveryRequest.objects.filter(id=request_id).first()
+
+    if not obj:
+        return JsonResponse(
+            {"error": "Local delivery request not found"},
+            status=404
+        )
+
+    return JsonResponse({
+        "id": obj.id,
+        "request_id": obj.request_id,
+        "customer_name": obj.customer_name,
+        "email": obj.email,
+        "phone": obj.phone,
+        "delivery_address": obj.delivery_address,
+        "items": obj.items,
+        "subtotal": str(obj.subtotal),
+        "currency": obj.currency,
+        "delivery_charge": (
+            str(obj.delivery_charge)
+            if obj.delivery_charge is not None else None
+        ),
+        "status": obj.status,
+        "admin_notes": obj.admin_notes,
+        "created_at": obj.created_at.isoformat(),
+        "updated_at": obj.updated_at.isoformat(),
+    }, status=200)
+
+
+@require_http_methods(["PATCH"])
+@csrf_exempt
+@admin_access(StoreManagerOrSuperAdmin)
+def update_local_delivery_request(request, request_id):
+
+    obj = LocalDeliveryRequest.objects.filter(id=request_id).first()
+
+    if not obj:
+        return JsonResponse(
+            {"error": "Local delivery request not found"},
+            status=404
+        )
+
+    try:
+        data = json.loads(request.body or "{}")
+
+        if not isinstance(data, dict):
+            return JsonResponse(
+                {"error": "Invalid request body"},
+                status=400
+            )
+
+        allowed_statuses = [
+            choice[0]
+            for choice in LocalDeliveryRequest.STATUS_CHOICES
+        ]
+
+        if "status" in data:
+            new_status = data["status"]
+
+            if new_status not in allowed_statuses:
+                return JsonResponse(
+                    {
+                        "error": "Invalid status",
+                        "allowed_statuses": allowed_statuses
+                    },
+                    status=400
+                )
+
+            obj.status = new_status
+
+        if "delivery_charge" in data:
+            charge_value = data["delivery_charge"]
+
+            if charge_value is None:
+                obj.delivery_charge = None
+            else:
+                try:
+                    charge = Decimal(str(charge_value))
+                except (InvalidOperation, TypeError, ValueError):
+                    return JsonResponse(
+                        {"error": "Invalid delivery charge"},
+                        status=400
+                    )
+
+                if not charge.is_finite() or charge < 0:
+                    return JsonResponse(
+                        {
+                            "error": "Delivery charge must be a valid non-negative amount"
+                        },
+                        status=400
+                    )
+
+                obj.delivery_charge = charge.quantize(
+                    Decimal("0.01")
+                )
+
+        if "admin_notes" in data:
+            obj.admin_notes = str(data["admin_notes"])
+
+        if not any(
+            key in data
+            for key in ("status", "delivery_charge", "admin_notes")
+        ):
+            return JsonResponse(
+                {"error": "No update fields provided"},
+                status=400
+            )
+
+        obj.save()
+
+        return JsonResponse({
+            "message": "Local delivery request updated successfully",
+            "request_id": obj.request_id,
+            "status": obj.status,
+            "delivery_charge": (
+                str(obj.delivery_charge)
+                if obj.delivery_charge is not None else None
+            ),
+            "admin_notes": obj.admin_notes,
+        }, status=200)
+
+    except json.JSONDecodeError:
+        return JsonResponse(
+            {"error": "Invalid JSON"},
+            status=400
+        )
+
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(
+            "Local delivery request update failed"
+        )
+        return JsonResponse(
+            {"error": "Unable to update local delivery request"},
+            status=500
+        )
