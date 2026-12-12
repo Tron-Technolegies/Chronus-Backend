@@ -6351,7 +6351,7 @@ def get_dhl_rates(request):
 
         # 2. Get destination details
         destination = {
-            "name": request.data.get("receiver_name"),
+            "name": request.data.get("name"),
             "address_line_1": request.data.get("address_line_1"),
             "address_line_2": request.data.get("address_line_2", ""),
             "city": request.data.get("city"),
@@ -6443,3 +6443,5 @@ def get_dhl_rates(request):
             {"error": "Unable to retrieve DHL shipping rates"},
             status=502
         )
+
+    
