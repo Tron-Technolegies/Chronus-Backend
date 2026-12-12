@@ -6329,6 +6329,7 @@ logger = logging.getLogger(__name__)
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def get_dhl_rates(request):
+    print("DHL REQUEST CURRENCY:", request.data.get("currency"))
 
     try:
         # 1. Get cart
