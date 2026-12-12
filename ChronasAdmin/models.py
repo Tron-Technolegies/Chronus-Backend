@@ -397,7 +397,83 @@ class OrderItem(models.Model):
     )
     def get_total_price(self):
         return self.quantity * self.price
-    
+
+
+
+def generate_local_delivery_request_id():
+    from django.utils.crypto import get_random_string
+    return "LSD-" + get_random_string(10).upper()
+
+
+class LocalDeliveryRequest(models.Model):
+
+    STATUS_CHOICES = [
+        ("pending_confirmation", "Pending Confirmation"),
+        ("confirmed", "Confirmed"),
+        ("payment_pending", "Payment Pending"),
+        ("paid", "Paid"),
+        ("rejected", "Rejected"),
+        ("cancelled", "Cancelled"),
+    ]
+
+    request_id = models.CharField(
+        max_length=30,
+        unique=True,
+        default=generate_local_delivery_request_id,
+        editable=False
+    )
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True
+    )
+
+    guest_id = models.CharField(
+        max_length=100,
+        null=True,
+        blank=True
+    )
+
+    customer_name = models.CharField(max_length=200)
+    email = models.EmailField()
+    phone = models.CharField(max_length=30)
+
+    delivery_address = models.JSONField()
+    items = models.JSONField()
+
+    subtotal = models.DecimalField(
+        max_digits=12,
+        decimal_places=2
+    )
+
+    currency = models.CharField(
+        max_length=10,
+        default="AED"
+    )
+
+    delivery_charge = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True
+    )
+
+    status = models.CharField(
+        max_length=30,
+        choices=STATUS_CHOICES,
+        default="pending_confirmation"
+    )
+
+    admin_notes = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.request_id
+
 class Coupon(models.Model):
     code = models.CharField(max_length=10, unique=True)
     discount = models.DecimalField(max_digits=5, decimal_places=2)
@@ -523,3 +599,4 @@ class DHLShippingRateConfig(models.Model):
 
     def __str__(self):
         return f"DHL Markup: {self.markup_percentage}%"
+

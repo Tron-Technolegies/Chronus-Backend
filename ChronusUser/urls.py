@@ -57,5 +57,5 @@ urlpatterns = [
 
     path("dhl/rates/", views.get_dhl_rates, name="get_dhl_rates"),
 
-    
+    path("local-delivery/request/",views.create_local_delivery_request,name="create_local_delivery_request"),
 ]

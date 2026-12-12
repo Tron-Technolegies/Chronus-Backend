@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAdminUser, IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework import status
 import stripe
-from ChronasAdmin.models import Coupon, Notification, Product, Order, OrderItem, ProductVariant, ShippingPartner, SubCategory
+from ChronasAdmin.models import Coupon, Notification, Product, Order, OrderItem, ProductVariant, ShippingPartner, SubCategory, LocalDeliveryRequest
 from ChronusUser.utils import apply_coupon_to_order
 from .models import GuestSession, Cart, CartItem, Wishlist, Review
 from ChronasAdmin.models import Category, Brand, Product, Order, Coupon, SubCategory
@@ -49,6 +49,212 @@ def get_cart(request):
 
     return cart
 
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def create_local_delivery_request(request):
+    from decimal import Decimal
+    from django.db import transaction
+
+    try:
+        # 1. Get the customer's cart
+        try:
+            cart = get_cart(request)
+        except Exception as e:
+            return Response({"error": str(e)}, status=400)
+
+        cart_items = CartItem.objects.select_related(
+            "product",
+            "variant",
+            "size",
+            "product_size",
+            "product_size__color",
+            "frame",
+            "material"
+        ).filter(cart=cart)
+
+        if not cart_items.exists():
+            return Response({"error": "Cart is empty"}, status=400)
+
+        # 2. Get customer and delivery details
+        if request.user.is_authenticated:
+            user = request.user
+            guest_id = None
+        else:
+            user = None
+            guest_id = (
+                request.headers.get("X-Guest-Id")
+                or request.META.get("HTTP_X_GUEST_ID")
+            )
+
+        address_id = request.data.get("address_id")
+        address = None
+
+        if user and address_id:
+            address = Address.objects.filter(
+                id=address_id,
+                user=user
+            ).first()
+
+            if not address:
+                return Response(
+                    {"error": "Saved address not found"},
+                    status=404
+                )
+
+            customer_name = address.full_name
+            phone = address.phone
+
+            delivery_address = {
+                "address_line_1": address.address_line_1,
+                "address_line_2": address.address_line_2 or "",
+                "city": address.city,
+                "state": address.state,
+                "country": address.country,
+                "postal_code": address.postal_code,
+            }
+
+        else:
+            customer_name = (
+                request.data.get("name")
+                or (
+                    f"{request.data.get('first_name', '')} "
+                    f"{request.data.get('last_name', '')}"
+                ).strip()
+            )
+
+            phone = request.data.get("phone", "")
+
+            delivery_address = {
+                "address_line_1": request.data.get("address_line_1", ""),
+                "address_line_2": request.data.get("address_line_2", ""),
+                "city": request.data.get("city", ""),
+                "state": request.data.get("state", ""),
+                "country": request.data.get("country", ""),
+                "postal_code": request.data.get("postal_code", ""),
+            }
+
+        email = (
+            request.data.get("email")
+            or (user.email if user else "")
+        )
+
+        required_fields = {
+            "name": customer_name,
+            "email": email,
+            "phone": phone,
+            "address_line_1": delivery_address["address_line_1"],
+            "city": delivery_address["city"],
+            "country": delivery_address["country"],
+            "postal_code": delivery_address["postal_code"],
+        }
+
+        missing_fields = [
+            field for field, value in required_fields.items()
+            if not value or not str(value).strip()
+        ]
+
+        if missing_fields:
+            return Response(
+                {
+                    "error": "Please provide all required details",
+                    "missing_fields": missing_fields
+                },
+                status=400
+            )
+
+        # 3. Calculate subtotal and create product snapshots
+        subtotal = Decimal("0.00")
+        item_snapshots = []
+
+        for item in cart_items:
+            if item.quantity <= 0:
+                return Response(
+                    {"error": "Invalid cart item quantity"},
+                    status=400
+                )
+
+            unit_price = Decimal(str(item.price))
+            line_total = unit_price * item.quantity
+            subtotal += line_total
+
+            item_snapshots.append({
+                "product_id": item.product_id,
+                "product_name": item.product.name,
+                "quantity": item.quantity,
+                "unit_price": str(unit_price),
+                "line_total": str(line_total),
+                "variant_id": item.variant_id,
+                "variant_sku": item.variant.sku if item.variant else None,
+                "product_size_id": item.product_size_id,
+                "selected_size": (
+                    item.product_size.size if item.product_size
+                    else item.size.size if item.size
+                    else None
+                ),
+                "selected_color": (
+                    item.product_size.color.color_name
+                    if item.product_size and item.product_size.color
+                    else None
+                ),
+                "frame": item.frame.name if item.frame else None,
+                "material": item.material.name if item.material else None,
+            })
+
+        subtotal = subtotal.quantize(Decimal("0.01"))
+
+        # 4. Save the local delivery request
+        with transaction.atomic():
+            delivery_request = LocalDeliveryRequest.objects.create(
+                user=user,
+                guest_id=guest_id,
+                customer_name=customer_name,
+                email=email,
+                phone=phone,
+                delivery_address=delivery_address,
+                items=item_snapshots,
+                subtotal=subtotal,
+                currency="AED",
+                status="pending_confirmation",
+            )
+
+        # 5. Prepare WhatsApp message
+        address_text = ", ".join(
+            str(value) for value in delivery_address.values() if value
+        )
+
+        message = (
+            f"Hello, I would like to request Local Same-Day Delivery.\n\n"
+            f"Request ID: {delivery_request.request_id}\n"
+            f"Name: {customer_name}\n"
+            f"Phone: {phone}\n"
+            f"Email: {email}\n"
+            f"Delivery Address: {address_text}\n"
+            f"Subtotal: AED {subtotal}\n"
+            f"Items: {len(item_snapshots)}"
+        )
+
+        return Response(
+            {
+                "message": "Local delivery request created successfully",
+                "request_id": delivery_request.request_id,
+                "status": delivery_request.status,
+                "subtotal": str(subtotal),
+                "currency": "AED",
+                "whatsapp_message": message,
+            },
+            status=201
+        )
+
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(
+            "Local delivery request creation failed"
+        )
+        return Response(
+            {"error": "Unable to create local delivery request"},
+            status=500
+        )
 
 # ===============================
 # CART
@@ -6425,19 +6631,19 @@ def get_dhl_rates(request):
             #     "shipping_charge": str(final_price),
             #     "currency": rate["currency"],
             # })
-        converted_price = Decimal(
-            str(convert_price(final_price, selected_currency))
-        ).quantize(
-            Decimal("0.01"),
-            rounding=ROUND_HALF_UP
-        )
+            converted_price = Decimal(
+                str(convert_price(final_price, selected_currency))
+            ).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP
+            )
 
-        final_rates.append({
-            "service_code": rate["service_code"],
-            "service_name": rate["service_name"],
-            "shipping_charge": str(converted_price),
-            "currency": selected_currency,
-        })
+            final_rates.append({
+                "service_code": rate["service_code"],
+                "service_name": rate["service_name"],
+                "shipping_charge": str(converted_price),
+                "currency": selected_currency,
+            })
         # 6. Return customer-facing rates
         return Response({
             "shipping_partner": "DHL",
@@ -6458,4 +6664,6 @@ def get_dhl_rates(request):
             status=502
         )
 
-    
+
+
+
