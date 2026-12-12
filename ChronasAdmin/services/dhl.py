@@ -382,6 +382,14 @@ class DHLService:
                 }
 
             },
+            "outputImageProperties": {
+                "imageOptions": [
+                    {
+                        "typeCode": "invoice",
+                        "isRequested": True
+                    }
+                ]
+            },
 
             "valueAddedServices": [
                 {"serviceCode": "WY"},
