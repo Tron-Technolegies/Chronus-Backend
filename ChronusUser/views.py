@@ -6397,6 +6397,7 @@ def get_dhl_rates(request):
         markup_percentage = Decimal(
             str(config.markup_percentage)
         )
+        selected_currency = (request.data.get("currency") or "AED").strip().upper()
 
         # 5. Apply markup to each DHL service
         final_rates = []
@@ -6418,13 +6419,25 @@ def get_dhl_rates(request):
                 rounding=ROUND_HALF_UP
             )
 
-            final_rates.append({
-                "service_code": rate["service_code"],
-                "service_name": rate["service_name"],
-                "shipping_charge": str(final_price),
-                "currency": rate["currency"],
-            })
+            # final_rates.append({
+            #     "service_code": rate["service_code"],
+            #     "service_name": rate["service_name"],
+            #     "shipping_charge": str(final_price),
+            #     "currency": rate["currency"],
+            # })
+        converted_price = Decimal(
+            str(convert_price(final_price, selected_currency))
+        ).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP
+        )
 
+        final_rates.append({
+            "service_code": rate["service_code"],
+            "service_name": rate["service_name"],
+            "shipping_charge": str(converted_price),
+            "currency": selected_currency,
+        })
         # 6. Return customer-facing rates
         return Response({
             "shipping_partner": "DHL",
