@@ -109,6 +109,7 @@ class Product(models.Model):
     
     hs_code = models.CharField(max_length=20,blank=True,null=True,help_text="HS / commodity code for customs")
     country_of_manufacture = models.CharField(max_length=2,blank=True,null=True,help_text="Two-letter ISO country code")
+    inbound_hs_code = models.CharField(max_length=20,blank=True,null=True,help_text="Inbound HS / commodity code for customs")
 
     def __str__(self):
         return self.name

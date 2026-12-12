@@ -383,6 +383,19 @@ class DHLService:
 
             },
 
+            "valueAddedServices": [
+                {"serviceCode": "WY"},
+                {"serviceCode": "DS"},
+            ],
+
+            "customerReferences": [
+                {
+                    "value": str(order.id),
+                    "typeCode": "CU"
+                }
+            ],
+
+
             "content": content
 
         }
@@ -413,14 +426,21 @@ class DHLService:
                     f"Product is missing for order item {item.id}."
                 )
 
-            hs_code = (product.hs_code or "").strip()
+            # hs_code = (product.hs_code or "").strip()
+            outbound_hs_code = (product.hs_code or "").strip()
+            inbound_hs_code = (product.inbound_hs_code or "").strip()
             manufacturing_country = (
                 product.country_of_manufacture or ""
             ).strip().upper()
 
-            if not hs_code:
+            if not outbound_hs_code:
                 raise ValueError(
-                    f"HS code is missing for product: {product.name}"
+                    f"Outbound HS code is missing for product: {product.name}"
+                )
+
+            if not inbound_hs_code:
+                raise ValueError(
+                    f"Inbound HS code is missing for product: {product.name}"
                 )
 
             if (
@@ -471,7 +491,11 @@ class DHLService:
                 "commodityCodes": [
                     {
                         "typeCode": "outbound",
-                        "value": hs_code
+                        "value": outbound_hs_code
+                    },
+                    {
+                        "typeCode": "inbound",
+                        "value": inbound_hs_code
                     }
                 ],
                 "exportReasonType": "permanent",
@@ -1116,6 +1140,10 @@ class DHLService:
             response.raise_for_status()
 
             data = response.json()
+            logger.info(
+                "DHL RATES RESPONSE: %s",
+                json.dumps(data, indent=2, default=str)
+            )
 
             rates = []
 
