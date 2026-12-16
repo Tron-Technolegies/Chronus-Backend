@@ -9,8 +9,6 @@ from decimal import Decimal
 from django.conf import settings
 from django.utils import timezone
 
-from ChronusUser.currency import get_required_rate
-
 
 logger = logging.getLogger(__name__)
 
@@ -283,6 +281,14 @@ class DHLService:
 
         receiver_country = order.country.strip().upper()
 
+        # DHL certification requires WY plus the service matching
+        # the shipment incoterm: DS for DAP or DD for DDP.
+        incoterm = str(settings.DHL_INCOTERM).strip().upper()
+        if incoterm not in ("DAP", "DDP"):
+            raise ValueError(
+                f"Unsupported DHL incoterm: {incoterm}. Use DAP or DDP."
+            )
+
         is_customs_declarable = (
             shipper_country != receiver_country
         )
@@ -327,7 +333,7 @@ class DHLService:
                 }
             ]
 
-            content["incoterm"] = settings.DHL_INCOTERM
+            content["incoterm"] = incoterm
 
         address_line_1 = (order.address_line_1 or "").strip()
         address_line_2 = (order.address_line_2 or "").strip()
@@ -348,6 +354,12 @@ class DHLService:
             raise ValueError(
                 f"DHL service code is missing for order #{order.id}"
             )
+
+        value_added_services = [
+            {"serviceCode": "WY"},
+            {"serviceCode": "DS" if incoterm == "DAP" else "DD"},
+        ]
+
         payload = {
 
             "plannedShippingDateAndTime":
@@ -438,10 +450,7 @@ class DHLService:
                 ]
             },
 
-            "valueAddedServices": [
-                {"serviceCode": "WY"},
-                {"serviceCode": "DS"},
-            ],
+            "valueAddedServices": value_added_services,
 
             "customerReferences": [
                 {
@@ -474,31 +483,6 @@ class DHLService:
 
         if not items.exists():
             raise ValueError("Order has no items.")
-
-        # Calculate the EU B2C Product Identifier threshold before building
-        # line items. CartItem prices are maintained in AED.
-        requires_eu_pid = False
-
-        if is_eu_destination:
-            intrinsic_value_aed = sum(
-                (
-                    Decimal(str(item.price)) * int(item.quantity)
-                    for item in items
-                ),
-                Decimal("0.00")
-            )
-
-            aed_to_eur_rate = Decimal(str(get_required_rate("EUR")))
-            if not aed_to_eur_rate.is_finite() or aed_to_eur_rate <= 0:
-                raise ValueError("A valid AED-to-EUR exchange rate is required.")
-
-            intrinsic_value_eur = (
-                intrinsic_value_aed * aed_to_eur_rate
-            ).quantize(Decimal("0.01"))
-
-            requires_eu_pid = (
-                intrinsic_value_eur <= Decimal("150.00")
-            )
 
         for index, item in enumerate(items, start=1):
 
@@ -562,8 +546,8 @@ class DHLService:
             if (
                 not net_weight.is_finite()
                 or not gross_weight.is_finite()
-                or net_weight <= 0
-                or gross_weight <= 0
+                or net_weight < Decimal("0.001")
+                or gross_weight < Decimal("0.001")
             ):
                 raise ValueError(
                     f"Invalid net/gross weight for product: {product.name}"
@@ -627,20 +611,19 @@ class DHLService:
                     product.standard_manufacturer_product_id or ""
                 ).strip()
 
-                # Mandatory for qualifying EU B2C shipments
-                if requires_eu_pid:
+                # DHL requires these identifiers on every EU-bound B2C
+                # line item, regardless of shipment value.
+                if not merchant_pid:
+                    raise ValueError(
+                        f"Merchant Product ID (ABW) is missing "
+                        f"for EU-bound product: {product.name}"
+                    )
 
-                    if not merchant_pid:
-                        raise ValueError(
-                            f"Merchant Product ID (ABW) is missing "
-                            f"for EU-bound product: {product.name}"
-                        )
-
-                    if not manufacturer_pid:
-                        raise ValueError(
-                            f"Non-standardised Manufacturer Product ID (MF) "
-                            f"is missing for EU-bound product: {product.name}"
-                        )
+                if not manufacturer_pid:
+                    raise ValueError(
+                        f"Non-standardised Manufacturer Product ID (MF) "
+                        f"is missing for EU-bound product: {product.name}"
+                    )
 
                 product_identifiers = []
 
@@ -674,6 +657,24 @@ class DHLService:
                     line_item["customerReferences"] = product_identifiers
 
             line_items.append(line_item)
+
+        # DHL certification requires the sum of line-item gross weights
+        # to equal the total package weight sent in the shipment request.
+        line_items_gross_weight = sum(
+            (
+                Decimal(str(line_item["weight"]["grossValue"]))
+                for line_item in line_items
+            ),
+            Decimal("0.000")
+        ).quantize(Decimal("0.001"))
+
+        package_weight = self.calculate_weight(order)
+
+        if line_items_gross_weight != package_weight:
+            raise ValueError(
+                f"Line-item gross weight ({line_items_gross_weight} kg) "
+                f"does not match package weight ({package_weight} kg)."
+            )
 
         return line_items, declared_value.quantize(
             Decimal("0.01")
