@@ -325,6 +325,7 @@ class DHLService:
             content["exportDeclarations"] = [
                 {
                     "lineItems": line_items,
+                    "incoterm": incoterm,
                     "exportReasonType": "permanent",
                     "invoice": {
                         "number": f"INV-{order.id}",
@@ -333,7 +334,7 @@ class DHLService:
                 }
             ]
 
-            content["incoterm"] = incoterm
+            
 
         address_line_1 = (order.address_line_1 or "").strip()
         address_line_2 = (order.address_line_2 or "").strip()
