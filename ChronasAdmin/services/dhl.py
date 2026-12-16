@@ -307,6 +307,7 @@ class DHLService:
             "description": f"Order #{order.id}",
             "unitOfMeasurement": "metric",
             "isCustomsDeclarable": is_customs_declarable,
+            "incoterm": incoterm,
         }
 
         # Add customs declaration for international shipments
