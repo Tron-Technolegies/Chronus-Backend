@@ -86,3 +86,31 @@ def convert_to_aed(amount, currency):
         raise ValueError(f"Unsupported currency: {currency}")
 
     return amount / rate
+
+
+from decimal import Decimal, InvalidOperation
+
+
+def get_required_rate(currency):
+    currency = currency.upper()
+
+    if currency == "AED":
+        return Decimal("1")
+
+    exchange_rate = ExchangeRate.objects.filter(
+        currency=currency
+    ).first()
+
+    if not exchange_rate:
+        raise ValueError(
+            f"Exchange rate for {currency} is not configured."
+        )
+
+    rate = Decimal(str(exchange_rate.rate))
+
+    if not rate.is_finite() or rate <= 0:
+        raise ValueError(
+            f"Invalid exchange rate for {currency}."
+        )
+
+    return rate

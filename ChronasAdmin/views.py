@@ -333,6 +333,49 @@ def add_products(request):
 
         hs_code = data.get("hs_code", "").strip() or None
         inbound_hs_code = data.get("inbound_hs_code", "").strip() or None
+        # DHL customs weights
+        try:
+            net_weight_raw = data.get("net_weight")
+            gross_weight_raw = data.get("gross_weight")
+
+            net_weight = (
+                Decimal(str(net_weight_raw))
+                if net_weight_raw not in [None, ""]
+                else None
+            )
+
+            gross_weight = (
+                Decimal(str(gross_weight_raw))
+                if gross_weight_raw not in [None, ""]
+                else None
+            )
+
+            for field_name, value in [
+                ("net_weight", net_weight),
+                ("gross_weight", gross_weight),
+            ]:
+                if value is not None and (
+                    not value.is_finite() or value <= 0
+                ):
+                    raise ValueError(f"{field_name} must be greater than zero.")
+
+            if (
+                net_weight is not None
+                and gross_weight is not None
+                and net_weight >= gross_weight
+            ):
+                raise ValueError("Gross weight must be greater than net weight.")
+
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+
+        # DHL product identifiers
+        merchant_product_id = data.get("merchant_product_id", "").strip() or None
+        manufacturer_product_id = data.get("manufacturer_product_id", "").strip() or None
+        standard_manufacturer_product_id = (
+            data.get("standard_manufacturer_product_id", "").strip() or None
+        )
+
         country_of_manufacture = (
             data.get("country_of_manufacture", "").strip().upper() or None
         )
@@ -909,6 +952,11 @@ def add_products(request):
             hs_code=hs_code,
             inbound_hs_code=inbound_hs_code,
             country_of_manufacture=country_of_manufacture,
+            net_weight=net_weight,
+            gross_weight=gross_weight,
+            merchant_product_id=merchant_product_id,
+            manufacturer_product_id=manufacturer_product_id,
+            standard_manufacturer_product_id=standard_manufacturer_product_id,
         )
 
         # --------------------------------------------------
@@ -956,6 +1004,11 @@ def add_products(request):
                 "hs_code": product.hs_code,
                 "inbound_hs_code": product.inbound_hs_code,
                 "country_of_manufacture": product.country_of_manufacture,
+                "net_weight": str(product.net_weight) if product.net_weight is not None else None,
+                "gross_weight": str(product.gross_weight) if product.gross_weight is not None else None,
+                "merchant_product_id": product.merchant_product_id,
+                "manufacturer_product_id": product.manufacturer_product_id,
+                "standard_manufacturer_product_id": product.standard_manufacturer_product_id,
                 "name": product.name,
                 "category": product.category_id,
                 "brand": product.brand_id,
@@ -1052,6 +1105,11 @@ def add_products(request):
                     "hs_code": product.hs_code,
                     "inbound_hs_code": product.inbound_hs_code,
                     "country_of_manufacture": product.country_of_manufacture,
+                    "net_weight": str(product.net_weight) if product.net_weight is not None else None,
+                    "gross_weight": str(product.gross_weight) if product.gross_weight is not None else None,
+                    "merchant_product_id": product.merchant_product_id,
+                    "manufacturer_product_id": product.manufacturer_product_id,
+                    "standard_manufacturer_product_id": product.standard_manufacturer_product_id,
                     "has_size_pricing": True,
                     "colors": [
                         {
@@ -1119,6 +1177,11 @@ def add_products(request):
                 "hs_code": product.hs_code,
                 "inbound_hs_code": product.inbound_hs_code,
                 "country_of_manufacture": product.country_of_manufacture,
+                "net_weight": str(product.net_weight) if product.net_weight is not None else None,
+                "gross_weight": str(product.gross_weight) if product.gross_weight is not None else None,
+                "merchant_product_id": product.merchant_product_id,
+                "manufacturer_product_id": product.manufacturer_product_id,
+                "standard_manufacturer_product_id": product.standard_manufacturer_product_id,
                 "has_size_pricing": True,
                 "image": product.image.url if product.image else None,
                 "images": [
@@ -1209,6 +1272,11 @@ def add_products(request):
             "hs_code": product.hs_code,
             "inbound_hs_code": product.inbound_hs_code,
             "country_of_manufacture": product.country_of_manufacture,
+            "net_weight": str(product.net_weight) if product.net_weight is not None else None,
+            "gross_weight": str(product.gross_weight) if product.gross_weight is not None else None,
+            "merchant_product_id": product.merchant_product_id,
+            "manufacturer_product_id": product.manufacturer_product_id,
+            "standard_manufacturer_product_id": product.standard_manufacturer_product_id,
             "total_variants": len(variant_response),
             "variants": variant_response
         }, status=201)
@@ -1436,6 +1504,11 @@ def view_products(request):
             "hs_code": product.hs_code,
             "inbound_hs_code": product.inbound_hs_code,
             "country_of_manufacture": product.country_of_manufacture,
+            "net_weight": str(product.net_weight) if product.net_weight is not None else None,
+            "gross_weight": str(product.gross_weight) if product.gross_weight is not None else None,
+            "merchant_product_id": product.merchant_product_id,
+            "manufacturer_product_id": product.manufacturer_product_id,
+            "standard_manufacturer_product_id": product.standard_manufacturer_product_id,
             "sizes": fine_art_sizes,
             "product_sizes": product_sizes,
             "colors": colors,
@@ -1534,6 +1607,11 @@ def view_single_product(request, product_id):
             "is_best_seller": product.is_best_seller,
             "is_published": product.is_published,
             "weight": str(product.weight),
+            "net_weight": str(product.net_weight) if product.net_weight is not None else None,
+            "gross_weight": str(product.gross_weight) if product.gross_weight is not None else None,
+            "merchant_product_id": product.merchant_product_id,
+            "manufacturer_product_id": product.manufacturer_product_id,
+            "standard_manufacturer_product_id": product.standard_manufacturer_product_id,
             "length": str(product.length),
             "width": str(product.width),
             "height": str(product.height),
@@ -1810,6 +1888,14 @@ def update_product(request, product_id):
 
             weight_raw = request.POST.get("weight")
             length_raw = request.POST.get("length")
+            net_weight_raw = request.POST.get("net_weight")
+            gross_weight_raw = request.POST.get("gross_weight")
+
+            merchant_product_id_raw = request.POST.get("merchant_product_id")
+            manufacturer_product_id_raw = request.POST.get("manufacturer_product_id")
+            standard_manufacturer_product_id_raw = request.POST.get(
+                "standard_manufacturer_product_id"
+            )
             width_raw = request.POST.get("width")
             height_raw = request.POST.get("height")
             hs_code_raw = request.POST.get("hs_code")
@@ -1871,6 +1957,31 @@ def update_product(request, product_id):
             length = parse_decimal(length_raw, "length")
             width = parse_decimal(width_raw, "width")
             height = parse_decimal(height_raw, "height")
+
+            net_weight = parse_decimal(net_weight_raw, "net_weight")
+            gross_weight = parse_decimal(gross_weight_raw, "gross_weight")
+
+            for field_name, value in [
+                ("net_weight", net_weight),
+                ("gross_weight", gross_weight),
+            ]:
+                if value is not None and value <= 0:
+                    raise ValueError(f"{field_name} must be greater than zero.")
+
+            # Validate against existing values too, when only one weight is updated.
+            effective_net_weight = (
+                net_weight if net_weight_raw is not None else product.net_weight
+            )
+            effective_gross_weight = (
+                gross_weight if gross_weight_raw is not None else product.gross_weight
+            )
+
+            if (
+                effective_net_weight is not None
+                and effective_gross_weight is not None
+                and effective_net_weight >= effective_gross_weight
+            ):
+                raise ValueError("Gross weight must be greater than net weight.")
 
             for field_name, value in [
                 ("weight", weight),
@@ -2394,6 +2505,26 @@ def update_product(request, product_id):
             ]:
                 if value is not None:
                     setattr(product, field_name, value)
+            # DHL customs weights
+            if net_weight_raw is not None:
+                product.net_weight = net_weight
+
+            if gross_weight_raw is not None:
+                product.gross_weight = gross_weight
+
+                # DHL product identifiers
+            if merchant_product_id_raw is not None:
+                product.merchant_product_id = merchant_product_id_raw.strip() or None
+
+            if manufacturer_product_id_raw is not None:
+                product.manufacturer_product_id = (
+                    manufacturer_product_id_raw.strip() or None
+                )
+
+            if standard_manufacturer_product_id_raw is not None:
+                product.standard_manufacturer_product_id = (
+                    standard_manufacturer_product_id_raw.strip() or None
+                )
 
             if stock is not None and product_type == "fine_art":
                 product.stock = stock
@@ -3018,6 +3149,11 @@ def update_product(request, product_id):
                     "hs_code": product.hs_code,
                     "inbound_hs_code": product.inbound_hs_code,
                     "country_of_manufacture": product.country_of_manufacture,
+                    "net_weight": str(product.net_weight) if product.net_weight is not None else None,
+                    "gross_weight": str(product.gross_weight) if product.gross_weight is not None else None,
+                    "merchant_product_id": product.merchant_product_id,
+                    "manufacturer_product_id": product.manufacturer_product_id,
+                    "standard_manufacturer_product_id": product.standard_manufacturer_product_id,
                     "product_type": product.product_type,
                     "has_size_pricing": product.has_size_pricing,
                     "converted_to_variants": convert_to_variants,

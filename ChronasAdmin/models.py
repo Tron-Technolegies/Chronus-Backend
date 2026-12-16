@@ -101,6 +101,44 @@ class Product(models.Model):
     supplier_cost = models.DecimalField(max_digits=10,decimal_places=2,null=True,blank=True)
     is_published = models.BooleanField(default=True)  
     weight = models.DecimalField(max_digits=8,decimal_places=2,default=0.50,help_text="Weight in kilograms")
+    # Customs weight details (in kilograms)
+    net_weight = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Product net weight excluding packaging (kg)"
+    )
+
+    gross_weight = models.DecimalField(
+        max_digits=8,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Product gross weight including packaging (kg)"
+    )
+
+    # DHL / EU Product Identifiers
+    merchant_product_id = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        help_text="Merchant Product Identifier (DHL ABW)"
+    )
+
+    manufacturer_product_id = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        help_text="Non-standardised Manufacturer Product Identifier (DHL MF)"
+    )
+
+    standard_manufacturer_product_id = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        help_text="Standardised Manufacturer Product Identifier (DHL SRV)"
+    )
     length = models.DecimalField(max_digits=8,decimal_places=2,default=10.00,help_text="Length in centimeters")
     width = models.DecimalField(max_digits=8,decimal_places=2,default=10.00,help_text="Width in centimeters")
     height = models.DecimalField(max_digits=8,decimal_places=2,default=10.00,help_text="Height in centimeters")

@@ -9,11 +9,22 @@ from decimal import Decimal
 from django.conf import settings
 from django.utils import timezone
 
+from .utils import get_required_rate
+
+
 
 logger = logging.getLogger(__name__)
 
 
 class DHLService:
+
+    EU_COUNTRY_CODES = {
+        "AT", "BE", "BG", "HR", "CY", "CZ", "DK",
+        "EE", "FI", "FR", "DE", "GR", "HU", "IE",
+        "IT", "LV", "LT", "LU", "MT", "NL", "PL",
+        "PT", "RO", "SK", "SI", "ES", "SE",
+    }
+
 
     def __init__(self):
         self.base_url = settings.DHL_BASE_URL.rstrip("/")
@@ -50,8 +61,7 @@ class DHLService:
     # --------------------------------------------------
 
     def calculate_weight(self, order):
-
-        total_weight = Decimal("0.00")
+        total_weight = Decimal("0.000")
 
         items = order.items.select_related("product").all()
 
@@ -59,7 +69,6 @@ class DHLService:
             raise ValueError("Order has no items.")
 
         for item in items:
-
             if not item.product:
                 raise ValueError(
                     f"Product is missing for order item {item.id}."
@@ -67,9 +76,16 @@ class DHLService:
 
             product = item.product
 
-            weight = product.weight or Decimal("0.00")
+            # Prefer gross weight; retain legacy weight as fallback.
+            weight = (
+                product.gross_weight
+                if product.gross_weight is not None
+                else product.weight
+            )
 
-            if weight <= 0:
+            weight = Decimal(str(weight or 0))
+
+            if not weight.is_finite() or weight <= 0:
                 raise ValueError(
                     f"Invalid weight for product: {product.name}"
                 )
@@ -81,7 +97,42 @@ class DHLService:
 
             total_weight += weight * item.quantity
 
-        return total_weight.quantize(Decimal("0.01"))
+        return total_weight.quantize(Decimal("0.001"))
+
+
+    # def calculate_weight(self, order):
+
+    #     total_weight = Decimal("0.00")
+
+    #     items = order.items.select_related("product").all()
+
+    #     if not items.exists():
+    #         raise ValueError("Order has no items.")
+
+    #     for item in items:
+
+    #         if not item.product:
+    #             raise ValueError(
+    #                 f"Product is missing for order item {item.id}."
+    #             )
+
+    #         product = item.product
+
+    #         weight = product.weight or Decimal("0.00")
+
+    #         if weight <= 0:
+    #             raise ValueError(
+    #                 f"Invalid weight for product: {product.name}"
+    #             )
+
+    #         if item.quantity <= 0:
+    #             raise ValueError(
+    #                 f"Invalid quantity for product: {product.name}"
+    #             )
+
+    #         total_weight += weight * item.quantity
+
+    #     return total_weight.quantize(Decimal("0.01"))
 
     # --------------------------------------------------
     # PRODUCT DIMENSION CALCULATION
@@ -260,26 +311,23 @@ class DHLService:
                 self.build_customs_line_items(order)
             )
 
-            currency = (order.currency or "").strip().upper()
-
-            if len(currency) != 3 or not currency.isalpha():
-                raise ValueError(
-                    "A valid three-letter order currency is required "
-                    "for customs declaration."
-                )
-            
+            # CartItem prices are maintained in AED.
+            customs_currency = "AED"
 
             content["declaredValue"] = float(declared_value)
-            content["declaredValueCurrency"] = currency
+            content["declaredValueCurrency"] = customs_currency
 
-            content["exportDeclaration"] = {
-                "lineItems": line_items,
-                "exportReasonType": "permanent",
-                "invoice": {
-                    "number": f"INV-{order.id}",
-                    "date": timezone.localdate().strftime("%Y-%m-%d"),
-                },
-            }
+            content["exportDeclarations"] = [
+                {
+                    "lineItems": line_items,
+                    "exportReasonType": "permanent",
+                    "invoice": {
+                        "number": f"INV-{order.id}",
+                        "date": timezone.localdate().strftime("%Y-%m-%d"),
+                    },
+                }
+            ]
+
             content["incoterm"] = settings.DHL_INCOTERM
 
         address_line_1 = (order.address_line_1 or "").strip()
@@ -420,10 +468,38 @@ class DHLService:
         line_items = []
         declared_value = Decimal("0.00")
 
+        receiver_country = (order.country or "").strip().upper()
+        is_eu_destination = receiver_country in self.EU_COUNTRY_CODES
+
         items = order.items.select_related("product").all()
 
         if not items.exists():
             raise ValueError("Order has no items.")
+
+        # Calculate the EU B2C Product Identifier threshold before building
+        # line items. CartItem prices are maintained in AED.
+        requires_eu_pid = False
+
+        if is_eu_destination:
+            intrinsic_value_aed = sum(
+                (
+                    Decimal(str(item.price)) * int(item.quantity)
+                    for item in items
+                ),
+                Decimal("0.00")
+            )
+
+            aed_to_eur_rate = Decimal(str(get_required_rate("EUR")))
+            if not aed_to_eur_rate.is_finite() or aed_to_eur_rate <= 0:
+                raise ValueError("A valid AED-to-EUR exchange rate is required.")
+
+            intrinsic_value_eur = (
+                intrinsic_value_aed * aed_to_eur_rate
+            ).quantize(Decimal("0.01"))
+
+            requires_eu_pid = (
+                intrinsic_value_eur <= Decimal("150.00")
+            )
 
         for index, item in enumerate(items, start=1):
 
@@ -434,9 +510,9 @@ class DHLService:
                     f"Product is missing for order item {item.id}."
                 )
 
-            # hs_code = (product.hs_code or "").strip()
             outbound_hs_code = (product.hs_code or "").strip()
             inbound_hs_code = (product.inbound_hs_code or "").strip()
+
             manufacturing_country = (
                 product.country_of_manufacture or ""
             ).strip().upper()
@@ -474,21 +550,44 @@ class DHLService:
                     f"Invalid order-item price for product: {product.name}"
                 )
 
-            unit_weight = Decimal(str(product.weight or 0))
-
-            if not unit_weight.is_finite() or unit_weight <= 0:
+            # Both weights are required for international customs shipments.
+            if product.net_weight is None or product.gross_weight is None:
                 raise ValueError(
-                    f"Invalid weight for product: {product.name}"
+                    f"Net weight and gross weight must be configured "
+                    f"for product: {product.name}"
                 )
 
-            total_line_weight = (
-                unit_weight * quantity
+            net_weight = Decimal(str(product.net_weight))
+            gross_weight = Decimal(str(product.gross_weight))
+
+            if (
+                not net_weight.is_finite()
+                or not gross_weight.is_finite()
+                or net_weight <= 0
+                or gross_weight <= 0
+            ):
+                raise ValueError(
+                    f"Invalid net/gross weight for product: {product.name}"
+                )
+
+            if net_weight >= gross_weight:
+                raise ValueError(
+                    f"Gross weight must be greater than net weight "
+                    f"for product: {product.name}"
+                )
+
+            total_net_weight = (
+                net_weight * quantity
+            ).quantize(Decimal("0.001"))
+
+            total_gross_weight = (
+                gross_weight * quantity
             ).quantize(Decimal("0.001"))
 
             line_total = unit_price * quantity
             declared_value += line_total
 
-            line_items.append({
+            line_item = {
                 "number": index,
                 "description": product.name[:512],
                 "price": float(unit_price),
@@ -509,16 +608,77 @@ class DHLService:
                 "exportReasonType": "permanent",
                 "manufacturerCountry": manufacturing_country,
                 "weight": {
-                    "netValue": float(total_line_weight),
-                    "grossValue": float(total_line_weight)
+                    "netValue": float(total_net_weight),
+                    "grossValue": float(total_gross_weight)
                 }
-            })
+            }
+
+            # EU B2C Product Identifiers
+            if is_eu_destination:
+
+                merchant_pid = (
+                    product.merchant_product_id or ""
+                ).strip()
+
+                manufacturer_pid = (
+                    product.manufacturer_product_id or ""
+                ).strip()
+
+                standard_pid = (
+                    product.standard_manufacturer_product_id or ""
+                ).strip()
+
+                # Mandatory for qualifying EU B2C shipments
+                if requires_eu_pid:
+
+                    if not merchant_pid:
+                        raise ValueError(
+                            f"Merchant Product ID (ABW) is missing "
+                            f"for EU-bound product: {product.name}"
+                        )
+
+                    if not manufacturer_pid:
+                        raise ValueError(
+                            f"Non-standardised Manufacturer Product ID (MF) "
+                            f"is missing for EU-bound product: {product.name}"
+                        )
+
+                product_identifiers = []
+
+                if merchant_pid:
+                    product_identifiers.append({
+                        "typeCode": "ABW",
+                        "value": merchant_pid
+                    })
+
+                if manufacturer_pid:
+                    product_identifiers.append({
+                        "typeCode": "MF",
+                        "value": manufacturer_pid
+                    })
+
+                if standard_pid:
+                    product_identifiers.append({
+                        "typeCode": "SRV",
+                        "value": standard_pid
+                    })
+
+                # DHL allows a maximum of 35 characters per identifier value.
+                for identifier in product_identifiers:
+                    if len(identifier["value"]) > 35:
+                        raise ValueError(
+                            f"{identifier['typeCode']} identifier exceeds "
+                            f"35 characters for product: {product.name}"
+                        )
+
+                if product_identifiers:
+                    line_item["customerReferences"] = product_identifiers
+
+            line_items.append(line_item)
 
         return line_items, declared_value.quantize(
             Decimal("0.01")
         )
-
-
     # --------------------------------------------------
     # CREATE DHL SHIPMENT
     # --------------------------------------------------
@@ -1044,7 +1204,11 @@ class DHLService:
                     f"Product missing for cart item {item.id}"
                 )
 
-            product_weight = Decimal(str(product.weight or 0))
+            product_weight = Decimal(str(
+                product.gross_weight
+                if product.gross_weight is not None
+                else product.weight or 0
+            ))
             product_length = Decimal(str(product.length or 0))
             product_width = Decimal(str(product.width or 0))
             product_height = Decimal(str(product.height or 0))
