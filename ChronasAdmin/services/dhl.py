@@ -9,7 +9,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.utils import timezone
 
-from .utils import get_required_rate
+from ..utils import get_required_rate
 
 
 
