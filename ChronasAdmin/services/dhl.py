@@ -9,8 +9,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.utils import timezone
 
-from ..utils import get_required_rate
-
+from ChronusUser.currency import get_required_rate
 
 
 logger = logging.getLogger(__name__)
